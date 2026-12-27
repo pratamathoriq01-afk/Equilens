@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Cloud, Loader2, LogOut, ShieldCheck, Wallet, X } from "lucide-react";
 import { BrandLogo } from "@/components/layout/BrandLogo";
 import { useT } from "@/lib/i18n";
@@ -154,14 +155,14 @@ function GoogleLoginModal() {
     };
   }, [loginModalOpen, signInWithGoogleIdToken]);
 
-  if (!loginModalOpen) return null;
+  if (!loginModalOpen || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={ui.auth.popupTitle}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
     >
       <div
         onClick={closeLoginModal}
@@ -225,7 +226,8 @@ function GoogleLoginModal() {
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
