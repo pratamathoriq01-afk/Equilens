@@ -85,11 +85,15 @@ class StrictJSONResponse(Response):
         ).encode("utf-8")
 
 
-_is_prod = os.getenv("ENV", "development").strip().lower() == "production"
+_is_prod = (
+    os.getenv("ENV", "").strip().lower() == "production"
+    or os.getenv("VERCEL_ENV", "").strip().lower() == "production"
+    or os.getenv("VERCEL", "").strip() == "1"
+)
 
 app = FastAPI(
     title="EquiLens IDX Quantitative Backend API",
-    version="4.0.0",
+    version="6.0.0",
     description=(
         "4-Layer Live Scraping + Circuit Breaker + Triple/Quad-Check Audit + "
         "Shared SSE Quote Hub + Supabase 4-Kamar Quantitative Engine for BEI (IDX) Stocks."
@@ -106,13 +110,24 @@ _extra_origins = [
     if o.strip()
 ]
 
-_cors_origins = [
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-    "http://localhost:3001",
-    "http://127.0.0.1:3001",
-    *_extra_origins,
-]
+for _vercel_host_env in ("VERCEL_PROJECT_PRODUCTION_URL", "VERCEL_URL"):
+    _vh = os.getenv(_vercel_host_env, "").strip().rstrip("/")
+    if _vh:
+        _origin = _vh if _vh.startswith("http") else f"https://{_vh}"
+        if _origin not in _extra_origins:
+            _extra_origins.append(_origin)
+
+_cors_origins = (
+    [*_extra_origins]
+    if _is_prod and _extra_origins
+    else [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3001",
+        "http://127.0.0.1:3001",
+        *_extra_origins,
+    ]
+)
 
 app.add_middleware(RateLimitAndSecurityMiddleware)
 app.add_middleware(
@@ -120,7 +135,7 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_origin_regex=(
         None
-        if _is_prod and _extra_origins
+        if _is_prod
         else r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$"
     ),
     allow_credentials=False,
@@ -187,7 +202,7 @@ async def get_root() -> dict[str, Any]:
             "compare": "/api/compare?tickers=BBCA,ADRO,ICBP",
             "charts": "/api/charts/BBCA?timeframe=1Y",
             "financials": "/api/financials/BBCA?period=annual",
-            "docs": "/docs",
+            **({} if _is_prod else {"docs": "/docs"}),
         },
         "syncedAt": now_wib_display(),
     }

@@ -22,7 +22,8 @@ __pycache__/
 backend/database/local_fallback_cache.json
 backend/database/*.tmp
 
-# Logs & OS files
+# Logs & OS / Editor files
 *.log
 .DS_Store
 Thumbs.db
+.vscode/
