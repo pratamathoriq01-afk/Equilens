@@ -22,7 +22,7 @@ import {
   evaluateLiveComparisonMatrix,
   formatIdNumber,
 } from "@/lib/fundamentalEngine";
-import { useT } from "@/lib/i18n";
+import { localizeMatrixSubLabel, useT } from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { TripleCheckInspector } from "@/components/shared/TripleCheckInspector";
@@ -48,7 +48,7 @@ function fmtBankPct(val: number | null | undefined): string {
 }
 
 export function FundamentalMatrixMobile() {
-  const { t, ui } = useT();
+  const { t, ui, locale } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const expandedCategories = useStockStore((s) => s.expandedCategories);
   const toggleCategory = useStockStore((s) => s.toggleCategory);
@@ -328,9 +328,13 @@ export function FundamentalMatrixMobile() {
                   )}
                 >
                   {rightCol.kind === "sector_avg"
-                    ? "Rata2 Sektor"
+                    ? locale === "id"
+                      ? "Rata2 Sektor"
+                      : "Sector Avg"
                     : rightCol.kind === "history_5y"
-                      ? "Historis"
+                      ? locale === "id"
+                        ? "Historis"
+                        : "Historical"
                       : rightCol.label}
                 </span>
               </div>
@@ -396,7 +400,9 @@ export function FundamentalMatrixMobile() {
         {isPinPickerOpen && activeTickers.length >= 2 && (
           <div className="border-t border-border-subtle bg-canvas px-3 py-2.5">
             <span className="block text-[11px] font-medium text-ink-muted">
-              Pilih saham yang dikunci di kolom kiri:
+              {locale === "id"
+                ? "Pilih saham yang dikunci di kolom kiri:"
+                : "Select stock to pin in the left column:"}
             </span>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {activeTickers.map((ticker) => {
@@ -452,7 +458,7 @@ export function FundamentalMatrixMobile() {
                     {group.category.numberLabel}
                   </span>
                   <span className="truncate font-display text-sm font-bold text-ink">
-                    {group.category.title}
+                    {t.matrix.categories[group.category.id]}
                   </span>
                 </div>
 
@@ -478,7 +484,11 @@ export function FundamentalMatrixMobile() {
                       <div className="bg-info-soft/50 p-3">
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-info">
                           <Building2 className="h-3.5 w-3.5 shrink-0" />
-                          <span>Kesehatan Perbankan (OJK/BEI)</span>
+                          <span>
+                            {locale === "id"
+                              ? "Kesehatan Perbankan (OJK/BEI)"
+                              : "Banking Health (OJK/IDX)"}
+                          </span>
                         </div>
                         <div className="mt-2 space-y-2">
                           {visibleBankCols.map((bankCol) => {
@@ -534,7 +544,9 @@ export function FundamentalMatrixMobile() {
                                   </div>
                                 ) : (
                                   <p className="mt-1 text-[11px] text-ink-muted">
-                                    CAR/NPL/CASA menunggu impor resmi OJK/BEI.
+                                    {locale === "id"
+                                      ? "CAR/NPL/CASA menunggu impor resmi OJK/BEI."
+                                      : "CAR/NPL/CASA awaiting official OJK/IDX filing."}
                                   </p>
                                 )}
                               </div>
@@ -546,13 +558,17 @@ export function FundamentalMatrixMobile() {
 
                   {group.rows.length === 0 ? (
                     <div className="flex items-center justify-between px-3.5 py-3 text-xs text-ink-muted">
-                      <span>Indikator kategori ini disembunyikan.</span>
+                      <span>
+                        {locale === "id"
+                          ? "Indikator kategori ini disembunyikan."
+                          : "Indicators in this category are hidden."}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setIsSettingsOpen(true)}
                         className="font-semibold text-ink underline"
                       >
-                        Atur
+                        {t.matrix.customize}
                       </button>
                     </div>
                   ) : (
@@ -648,7 +664,7 @@ export function FundamentalMatrixMobile() {
                                           : "text-ink-muted"
                                     )}
                                   >
-                                    {cell.subLabel}
+                                    {localizeMatrixSubLabel(cell.subLabel, locale)}
                                   </span>
                                 )}
                               </button>

@@ -398,7 +398,7 @@ function ChartCanvas({
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `Target Wajar (${priceZones.fairValueTarget.toLocaleString("id-ID")})`,
+          title: `Fair Value (${priceZones.fairValueTarget.toLocaleString("id-ID")})`,
         });
         createdPriceSeries.createPriceLine({
           price: priceZones.entryHigh,
@@ -406,7 +406,7 @@ function ChartCanvas({
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
-          title: "Zona Cicil Atas",
+          title: "Entry High",
         });
         createdPriceSeries.createPriceLine({
           price: priceZones.entryLow,
@@ -414,7 +414,7 @@ function ChartCanvas({
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
-          title: "Zona Cicil Bawah",
+          title: "Entry Low",
         });
         createdPriceSeries.createPriceLine({
           price: priceZones.cutLoss,
@@ -874,17 +874,17 @@ const DRAW_TOOLS: {
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: "cursor", label: "Kursor / Geser Chart (Esc)", Icon: MousePointer2 },
-  { id: "trendline", label: "Trendline (2 Titik)", Icon: TrendingUp },
-  { id: "hline", label: "Garis Support / Resistance", Icon: Minus },
+  { id: "cursor", label: "Cursor / Pan Chart (Esc)", Icon: MousePointer2 },
+  { id: "trendline", label: "Trendline (2 Points)", Icon: TrendingUp },
+  { id: "hline", label: "Support / Resistance Line", Icon: Minus },
   { id: "fib", label: "Fibonacci Retracement", Icon: SlidersHorizontal },
-  { id: "rect", label: "Kotak Demand / Supply", Icon: Square },
+  { id: "rect", label: "Demand / Supply Zone", Icon: Square },
   { id: "long_pos", label: "Long Position R:R Box", Icon: TrendingUp },
   { id: "short_pos", label: "Short Position R:R Box", Icon: TrendingDown },
 ];
 
 export function InteractiveCharts() {
-  const { locale, t } = useT();
+  const { locale, t, ui } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const isSingleStockMode = useStockStore((s) => s.isSingleStockMode);
@@ -1616,14 +1616,18 @@ export function InteractiveCharts() {
             <div className="flex min-h-[340px] flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border-subtle bg-canvas/60 text-xs text-ink-muted">
               <Loader2 className="h-5 w-5 animate-spin text-ink-secondary" />
               <span>
-                Memuat grafik live {focusedTicker} ({timeframe})...
+                {locale === "id"
+                  ? `Memuat grafik live ${focusedTicker} (${timeframe})...`
+                  : `Loading live chart ${focusedTicker} (${timeframe})...`}
               </span>
             </div>
           ) : chartState.error ? (
             <div className="flex min-h-[320px] flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-negative-border bg-negative-soft/40 p-6 text-center">
               <AlertTriangle className="h-6 w-6 text-negative" />
               <p className="text-sm font-semibold text-ink">
-                Grafik Live {focusedTicker} Sementara Tidak Tersedia
+                {locale === "id"
+                  ? `Grafik Live ${focusedTicker} Sementara Tidak Tersedia`
+                  : `Live Chart for ${focusedTicker} Temporarily Unavailable`}
               </p>
               <p className="max-w-md text-xs text-ink-secondary">
                 {chartState.error}
@@ -1634,7 +1638,7 @@ export function InteractiveCharts() {
                 className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-cta px-3 py-1.5 text-xs font-semibold text-cta-fg"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Muat Ulang</span>
+                <span>{ui.common.retry}</span>
               </button>
             </div>
           ) : chartData && chartData.bars.length > 0 ? (

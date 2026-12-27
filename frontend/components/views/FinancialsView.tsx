@@ -15,7 +15,11 @@ import {
   formatIdNumber,
   formatSyncTimestamp,
 } from "@/lib/fundamentalEngine";
-import { useT } from "@/lib/i18n";
+import {
+  getFinancialsUi,
+  localizeFinancialRowLabel,
+  useT,
+} from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import type {
   FinancialStatementRow,
@@ -251,7 +255,8 @@ function GroupedFinancialBarChart({
 }
 
 function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
-  const { t } = useT();
+  const { t, locale } = useT();
+  const finUi = getFinancialsUi(locale);
   const [rightMode, setRightMode] = React.useState<"cashflow" | "balance">(
     "cashflow"
   );
@@ -290,7 +295,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
     ...(revenueRow
       ? [
           {
-            label: "Pendapatan",
+            label: finUi.revenueSeries,
             color: "var(--info)",
             values: revenueRow.valuesBillionIdr,
           },
@@ -299,7 +304,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
     ...(netIncomeRow
       ? [
           {
-            label: "Laba Bersih",
+            label: finUi.netIncomeSeries,
             color: "var(--positive)",
             values: netIncomeRow.valuesBillionIdr,
           },
@@ -332,7 +337,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
     ...(assetsRow
       ? [
           {
-            label: "Aset",
+            label: finUi.assetsSeries,
             color: "var(--info)",
             values: assetsRow.valuesBillionIdr,
           },
@@ -341,7 +346,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
     ...(liabRow
       ? [
           {
-            label: "Liabilitas",
+            label: finUi.liabilitiesSeries,
             color: "var(--negative)",
             values: liabRow.valuesBillionIdr,
           },
@@ -350,7 +355,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
     ...(equityRow
       ? [
           {
-            label: "Ekuitas",
+            label: finUi.equitySeries,
             color: "var(--positive)",
             values: equityRow.valuesBillionIdr,
           },
@@ -368,7 +373,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
         headerRight={
           <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-elevated px-2 py-0.5 font-mono text-[10px] font-semibold text-ink-secondary">
             <TrendingUp className="h-3 w-3 text-positive" />
-            <span>Profitabilitas</span>
+            <span>{finUi.profitabilityBadge}</span>
           </span>
         }
         footerHint={(idx) => {
@@ -389,9 +394,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
             : t.financials.balanceChart
         }
         subtitle={
-          rightMode === "cashflow"
-            ? "Kualitas konversi kas riil terhadap laba akuntansi"
-            : "Perbandingan skala aset, utang, dan modal bersih"
+          rightMode === "cashflow" ? finUi.cashFlowSub : finUi.balanceSub
         }
         periods={
           rightMode === "cashflow"
@@ -411,7 +414,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
                   : "text-ink-muted hover:text-ink"
               )}
             >
-              Arus Kas
+              {finUi.cashFlowTab}
             </button>
             <button
               type="button"
@@ -423,7 +426,7 @@ function FinancialTrendCharts({ data }: { data: FinancialsApiResponse }) {
                   : "text-ink-muted hover:text-ink"
               )}
             >
-              Neraca
+              {finUi.balanceTab}
             </button>
           </div>
         }
@@ -441,8 +444,11 @@ function StatementTableCard({
   subtitle: string;
   table: FinancialStatementTable;
 }) {
+  const { locale } = useT();
+  const finUi = getFinancialsUi(locale);
+
   return (
-    <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface">
+    <section className="luxury-panel overflow-hidden rounded-2xl">
       <div className="border-b border-border-subtle bg-canvas/70 px-5 py-3.5">
         <h2 className="font-display text-sm font-bold text-ink sm:text-base">
           {title}
@@ -452,8 +458,7 @@ function StatementTableCard({
 
       {table.periods.length === 0 || table.rows.length === 0 ? (
         <div className="px-5 py-6 text-xs text-ink-muted">
-          Data tabel ini belum tersedia dari feed publik untuk emiten &amp;
-          periode ini.
+          {finUi.noTableData}
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -461,7 +466,7 @@ function StatementTableCard({
             <thead>
               <tr className="border-b border-border-subtle bg-elevated/40 text-[11px] font-semibold tracking-wider text-ink-secondary uppercase">
                 <th className="sticky left-0 z-10 bg-surface px-5 py-3">
-                  Pos Laporan Keuangan
+                  {finUi.lineItemCol}
                 </th>
                 {table.periods.map((p) => (
                   <th
@@ -472,7 +477,7 @@ function StatementTableCard({
                   </th>
                 ))}
                 <th className="px-4 py-3 text-right whitespace-nowrap">
-                  Perubahan Terkini
+                  {finUi.latestChangeCol}
                 </th>
               </tr>
             </thead>
@@ -485,7 +490,7 @@ function StatementTableCard({
                     className="transition-colors hover:bg-canvas/70"
                   >
                     <td className="sticky left-0 z-10 bg-surface px-5 py-3 font-medium text-ink">
-                      {row.label}
+                      {localizeFinancialRowLabel(row.key, row.label, locale)}
                     </td>
                     {row.valuesBillionIdr.map((val, idx) => (
                       <td
@@ -531,7 +536,8 @@ function StatementTableCard({
 }
 
 export function FinancialsView() {
-  const { t } = useT();
+  const { t, ui, locale } = useT();
+  const finUi = getFinancialsUi(locale);
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
 
@@ -611,7 +617,7 @@ export function FinancialsView() {
   return (
     <div className="space-y-5">
       {/* Header & Controls */}
-      <div className="rounded-2xl border border-border-subtle bg-surface p-5">
+      <div className="luxury-panel rounded-2xl p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -746,11 +752,10 @@ export function FinancialsView() {
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-info-border bg-info-soft/60 px-3.5 py-2.5 text-xs text-info">
             <Coins className="h-4 w-4 shrink-0" />
             <span>
-              <strong>Konversi Mata Uang Otomatis:</strong> {data.ticker}{" "}
-              melaporkan keuangan asli dalam{" "}
-              <strong className="font-mono">{data.reportingCurrency}</strong>.
-              Seluruh angka di bawah telah dikonversi ke{" "}
-              <strong className="font-mono">IDR</strong> menggunakan kurs live{" "}
+              <strong>{finUi.fxNoticePrefix}</strong> {data.ticker}{" "}
+              {finUi.fxNoticeMiddle}{" "}
+              <strong className="font-mono">{data.reportingCurrency}</strong>.{" "}
+              {finUi.fxNoticeRate}{" "}
               <strong className="font-mono">
                 1 {data.reportingCurrency} = Rp{" "}
                 {formatIdNumber(data.fxRateApplied, 0)}
@@ -784,7 +789,7 @@ export function FinancialsView() {
             }}
             className="rounded-lg bg-cta px-3 py-1.5 font-semibold text-cta-fg"
           >
-            Coba Lagi
+            {ui.common.retry}
           </button>
         </div>
       ) : data ? (

@@ -16,7 +16,12 @@ import type {
   ScoreBreakdownFactor,
   ScoreBreakdownPillar,
 } from "@/types/fundamental";
-import { localizeSectorName, translateVerdict, useT } from "@/lib/i18n";
+import {
+  localizePillarTitle,
+  localizeSectorName,
+  translateVerdict,
+  useT,
+} from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 
 interface ScoreBreakdownModalProps {
@@ -191,7 +196,7 @@ export function ScoreBreakdownModal({
                     <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
                         <Icon className="h-3.5 w-3.5 text-ink-muted" />
-                        {pillar.title}
+                        {localizePillarTitle(pillar.key, pillar.title, locale)}
                       </span>
                       <span className="font-mono text-xs font-bold text-ink tabular-nums">
                         {pillar.score.toFixed(1).replace(".", ",")}/
@@ -224,30 +229,32 @@ export function ScoreBreakdownModal({
             <div className="mt-2 grid grid-cols-1 gap-2 text-[11px] text-ink-secondary sm:grid-cols-3">
               <div className="rounded-lg border border-positive-border bg-surface/90 p-2.5">
                 <strong className="font-semibold text-positive">
-                  AKUMULASI BERTAHAP
+                  {t.verdict.accumulate}
                 </strong>
                 <p className="mt-0.5 leading-relaxed">
-                  Quant Score ≥ 74, Upside Nilai Wajar ≥ +6%, dan bebas bendera
-                  distress keuangan.
+                  {locale === "id"
+                    ? "Quant Score ≥ 74, Upside Nilai Wajar ≥ +6%, dan bebas bendera distress keuangan."
+                    : "Quant Score ≥ 74, Fair Value Upside ≥ +6%, and zero financial distress flags."}
                 </p>
               </div>
               <div className="rounded-lg border border-caution-border bg-surface/90 p-2.5">
                 <strong className="font-semibold text-caution">
-                  TUNGGU KOREKSI
+                  {t.verdict.waitPullback}
                 </strong>
                 <p className="mt-0.5 leading-relaxed">
-                  Quant Score 60–73 atau kualitas bagus namun harga pasar sudah
-                  mendekati nilai wajar.
+                  {locale === "id"
+                    ? "Quant Score 60–73 atau kualitas bagus namun harga pasar sudah mendekati nilai wajar."
+                    : "Quant Score 60–73 or strong quality trading close to intrinsic fair value."}
                 </p>
               </div>
               <div className="rounded-lg border border-negative-border bg-surface/90 p-2.5">
                 <strong className="font-semibold text-negative">
-                  WASPADA / HINDARI
+                  {t.verdict.cautionAvoid}
                 </strong>
                 <p className="mt-0.5 leading-relaxed">
-                  Quant Score &lt; 60, harga overvalued (Upside &lt; 0%), atau
-                  terdeteksi sinyal distress (Zmijewski X &gt; 0 / Altman Z &lt;
-                  1,8).
+                  {locale === "id"
+                    ? "Quant Score < 60, harga overvalued (Upside < 0%), atau terdeteksi sinyal distress (Zmijewski X > 0 / Altman Z < 1,8)."
+                    : "Quant Score < 60, overvalued price (Upside < 0%), or distress flag (Zmijewski X > 0 / Altman Z < 1.8)."}
                 </p>
               </div>
             </div>
@@ -256,8 +263,9 @@ export function ScoreBreakdownModal({
           {/* Detailed Rule-by-Rule Pillar Breakdowns */}
           {pillars.length === 0 ? (
             <div className="rounded-xl border border-border-subtle bg-canvas p-6 text-center text-xs text-ink-muted">
-              Rincian faktor belum tersedia. Klik &quot;Refresh Live&quot; untuk
-              memuat ulang kalkulasi XAI terbaru dari backend.
+              {locale === "id"
+                ? 'Rincian faktor belum tersedia. Klik "Refresh Live" untuk memuat ulang kalkulasi XAI terbaru dari backend.'
+                : 'Factor breakdown is not available yet. Click "Refresh Live" to reload the latest XAI calculation from the backend.'}
             </div>
           ) : (
             <div className="space-y-4">
@@ -277,17 +285,20 @@ export function ScoreBreakdownModal({
                       <div className="flex items-center gap-2">
                         <Icon className="h-4 w-4 text-ink-secondary" />
                         <h3 className="font-display text-sm font-bold text-ink">
-                          Pilar {pillar.title}
+                          {localizePillarTitle(pillar.key, pillar.title, locale)}
                         </h3>
                         <span className="rounded bg-elevated px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                          Bobot Maks {pillar.maxScore} pts
+                          {locale === "id"
+                            ? `Bobot Maks ${pillar.maxScore} pts`
+                            : `Max ${pillar.maxScore} pts`}
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2 font-mono text-xs">
                         <span className="text-ink-muted">
-                          Base {pillar.baseScore} + Faktor{" "}
-                          {formatDelta(factorSum)} =
+                          {locale === "id"
+                            ? `Base ${pillar.baseScore} + Faktor ${formatDelta(factorSum)} =`
+                            : `Base ${pillar.baseScore} + Factors ${formatDelta(factorSum)} =`}
                         </span>
                         <span className="rounded-md border border-border-strong bg-surface px-2 py-0.5 font-bold text-ink tabular-nums">
                           {pillar.score.toFixed(1).replace(".", ",")} /{" "}
@@ -300,11 +311,21 @@ export function ScoreBreakdownModal({
                       <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                         <thead>
                           <tr className="border-b border-border-subtle bg-elevated/40 text-[11px] font-semibold text-ink-muted uppercase">
-                            <th className="px-4 py-2">Indikator</th>
-                            <th className="px-3 py-2">Nilai Aktual</th>
-                            <th className="px-3 py-2">Patokan / Benchmark</th>
-                            <th className="px-3 py-2 text-right">Dampak Poin</th>
-                            <th className="px-4 py-2">Penjelasan Evaluasi</th>
+                            <th className="px-4 py-2">
+                              {locale === "id" ? "Indikator" : "Metric"}
+                            </th>
+                            <th className="px-3 py-2">
+                              {locale === "id" ? "Nilai Aktual" : "Observed"}
+                            </th>
+                            <th className="px-3 py-2">
+                              {locale === "id" ? "Patokan / Benchmark" : "Benchmark"}
+                            </th>
+                            <th className="px-3 py-2 text-right">
+                              {locale === "id" ? "Dampak Poin" : "Score Impact"}
+                            </th>
+                            <th className="px-4 py-2">
+                              {locale === "id" ? "Penjelasan Evaluasi" : "Evaluation Note"}
+                            </th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border-subtle">
@@ -351,13 +372,13 @@ export function ScoreBreakdownModal({
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-positive" />
             <p>
               <strong className="font-semibold text-ink-secondary">
-                Metodologi Akademik &amp; Sektor-Aware:
+                {locale === "id"
+                  ? "Metodologi Akademik & Sektor-Aware:"
+                  : "Academic & Sector-Aware Methodology:"}
               </strong>{" "}
-              Bobot penilaian disusun mengikuti prinsip CFA Equity Valuation,
-              Benjamin Graham Margin of Safety, dan model kesehatan keuangan
-              Altman Z-Score / Zmijewski X-Score. Untuk sektor Perbankan,
-              indikator korporasi non-bank (DER, Current Ratio, OCF/FCF) tidak
-              dipenalti karena sifat intermediasi Dana Pihak Ketiga (DPK).
+              {locale === "id"
+                ? "Bobot penilaian disusun mengikuti prinsip CFA Equity Valuation, Benjamin Graham Margin of Safety, dan model kesehatan keuangan Altman Z-Score / Zmijewski X-Score. Untuk sektor Perbankan, indikator korporasi non-bank (DER, Current Ratio, OCF/FCF) tidak dipenalti karena sifat intermediasi Dana Pihak Ketiga (DPK)."
+                : "Scoring weights follow CFA Equity Valuation principles, Benjamin Graham Margin of Safety, and Altman Z-Score / Zmijewski X-Score distress models. For Banking issuers, non-bank corporate ratios (DER, Current Ratio, OCF/FCF) are not penalized due to third-party deposit intermediation structure."}
             </p>
           </div>
         </div>

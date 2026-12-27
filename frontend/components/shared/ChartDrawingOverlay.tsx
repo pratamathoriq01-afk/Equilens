@@ -314,10 +314,10 @@ export function ChartDrawingOverlay({
             fontFamily="var(--font-ibm-plex-mono), monospace"
           >
             {activeTool === "hline"
-              ? "Klik 1 titik untuk Garis S/R • Esc batal"
+              ? "Click 1 point for S/R line • Esc cancel"
               : draftP1
-                ? "Klik titik ke-2 untuk selesai • Esc batal"
-                : "Klik titik awal pada grafik • Esc batal"}
+                ? "Click 2nd point to finish • Esc cancel"
+                : "Click start point on chart • Esc cancel"}
           </text>
         </g>
       )}

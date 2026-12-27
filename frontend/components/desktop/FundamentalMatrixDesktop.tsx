@@ -26,7 +26,11 @@ import {
   evaluateLiveComparisonMatrix,
   formatIdNumber,
 } from "@/lib/fundamentalEngine";
-import { useT } from "@/lib/i18n";
+import {
+  localizeCategoryDescription,
+  localizeMatrixSubLabel,
+  useT,
+} from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { TripleCheckInspector } from "@/components/shared/TripleCheckInspector";
@@ -62,7 +66,7 @@ function fmtBankPct(val: number | null | undefined): string {
 }
 
 export function FundamentalMatrixDesktop() {
-  const { t, ui } = useT();
+  const { t, ui, locale } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const setFocusedTicker = useStockStore((s) => s.setFocusedTicker);
@@ -400,7 +404,11 @@ export function FundamentalMatrixDesktop() {
                         </span>
                       </div>
                       <p className="mt-0.5 truncate text-xs text-ink-muted">
-                        {group.category.description}
+                        {localizeCategoryDescription(
+                          group.category.id,
+                          group.category.description,
+                          locale
+                        )}
                       </p>
                     </div>
                   </div>
@@ -632,7 +640,7 @@ export function FundamentalMatrixDesktop() {
                                           : "text-ink-muted"
                                     )}
                                   >
-                                    {cell.subLabel}
+                                    {localizeMatrixSubLabel(cell.subLabel, locale)}
                                   </span>
                                 )}
                               </button>

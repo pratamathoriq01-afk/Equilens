@@ -42,31 +42,36 @@ const SOURCE_META: {
   key: string;
   code: string;
   name: string;
-  role: string;
+  roleId: string;
+  roleEn: string;
 }[] = [
   {
     key: "TRADINGVIEW",
     code: "TV",
     name: "TradingView Scanner",
-    role: "Quote live, OHLC & 840+ direktori BEI",
+    roleId: "Quote live, OHLC & 840+ direktori BEI",
+    roleEn: "Live quotes, OHLC & 840+ IDX directory",
   },
   {
     key: "YAHOO_FINANCE",
     code: "YF",
     name: "Yahoo Finance (.JK)",
-    role: "Histori OHLCV 5Y & laporan keuangan",
+    roleId: "Histori OHLCV 5Y & laporan keuangan",
+    roleEn: "5Y OHLCV history & financial statements",
   },
   {
     key: "GOOGLE_FINANCE",
     code: "GF",
     name: "Google Finance (IDX)",
-    role: "Validator harga ke-3 & failover",
+    roleId: "Validator harga ke-3 & failover",
+    roleEn: "3rd-source price validator & failover",
   },
   {
     key: "SUPABASE_BEI",
     code: "BEI",
-    name: "Supabase 4 Kamar",
-    role: "Master emiten, jangkar & audit validasi",
+    name: "Supabase 4-Tier DB",
+    roleId: "Master emiten, jangkar & audit validasi",
+    roleEn: "Issuer master, anchors & audit validation",
   },
 ];
 
@@ -363,7 +368,7 @@ export function HamburgerDrawer() {
                         <span>{source.name}</span>
                       </div>
                       <div className="mt-0.5 text-[11px] text-ink-muted">
-                        {source.role}
+                        {locale === "id" ? source.roleId : source.roleEn}
                       </div>
                     </div>
                     <span

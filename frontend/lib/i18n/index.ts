@@ -8,13 +8,31 @@ import {
   type ExtendedUiDict,
 } from "./extended";
 import {
+  getFinancialsUi,
+  localizeCategoryDescription,
+  localizeFinancialRowLabel,
+  localizeInvalidationRule,
+  localizeMatrixSubLabel,
+  localizePillarTitle,
+} from "./dynamicLabels";
+import {
   LOCALES_LIST,
   LOCALE_META_MAP,
   type LocaleCode,
   type TranslationDictionary,
 } from "./types";
 
-export { LOCALES_LIST, LOCALE_META_MAP, localizeSectorName };
+export {
+  LOCALES_LIST,
+  LOCALE_META_MAP,
+  localizeSectorName,
+  getFinancialsUi,
+  localizeCategoryDescription,
+  localizeFinancialRowLabel,
+  localizeInvalidationRule,
+  localizeMatrixSubLabel,
+  localizePillarTitle,
+};
 export type { LocaleCode, TranslationDictionary, ExtendedUiDict };
 
 const DICTIONARIES: Record<LocaleCode, TranslationDictionary> = {

@@ -18,6 +18,8 @@ import { LiveMarketSummaryStrip } from "@/components/shared/LiveMarketSummaryStr
 import { ScoreBreakdownModal } from "@/components/shared/ScoreBreakdownModal";
 import {
   buildLocalizedDecisionReasons,
+  localizeInvalidationRule,
+  localizePillarTitle,
   localizeSectorName,
   translateVerdict,
   useT,
@@ -460,7 +462,7 @@ export function DecisionPanel() {
                         >
                           <div className="flex items-center justify-between text-[10px]">
                             <span className="truncate text-ink-secondary">
-                              {p.title}
+                              {localizePillarTitle(p.key, p.title, locale)}
                             </span>
                             <span className="ml-1 font-mono font-bold text-ink tabular-nums">
                               {Math.round(p.score)}/{p.maxScore}
@@ -640,7 +642,13 @@ export function DecisionPanel() {
                   <strong className="font-semibold text-caution">
                     {t.decision.invalidation}
                   </strong>{" "}
-                  {profile.invalidationRule}
+                  {localizeInvalidationRule(
+                    stock.ticker,
+                    stock.accountingType,
+                    priceZones.cutLoss,
+                    profile.invalidationRule,
+                    locale
+                  )}
                 </p>
               </div>
             </div>
