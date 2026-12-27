@@ -56,6 +56,11 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
+    // On Vercel Services, top-level vercel.json routes `/api/(.*)` directly to the `backend` service.
+    // Keep the local proxy rewrite only for standalone local `npm run dev` or explicit BACKEND_API_URL.
+    if (process.env.VERCEL && !process.env.BACKEND_API_URL) {
+      return [];
+    }
     return [
       {
         source: "/api/:path*",
