@@ -3,11 +3,12 @@
 import * as React from "react";
 import { Activity, BarChart2, Gauge, ShieldCheck } from "lucide-react";
 import { formatPercent, formatRupiah } from "@/data/stocksCatalog";
+import { useT } from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { cn } from "@/lib/utils";
 
-function formatMarketCapId(val: number | null | undefined): string {
+function formatMarketCap(val: number | null | undefined): string {
   if (val === null || val === undefined || !Number.isFinite(val) || val <= 0) {
     return "—";
   }
@@ -20,25 +21,19 @@ function formatMarketCapId(val: number | null | undefined): string {
   if (val >= 1e9) {
     return `Rp ${(val / 1e9).toLocaleString("id-ID", {
       maximumFractionDigits: 0,
-    })} M`;
+    })} B`;
   }
   return formatRupiah(Math.round(val));
 }
 
-function formatVolumeId(vol: number | null | undefined): string {
+function formatVolume(vol: number | null | undefined): string {
   if (vol === null || vol === undefined || !Number.isFinite(vol) || vol <= 0) {
     return "—";
   }
-  if (vol >= 1e9) {
-    return `${(vol / 1e9).toFixed(2).replace(".", ",")} M lbr`;
-  }
-  if (vol >= 1e6) {
-    return `${(vol / 1e6).toFixed(2).replace(".", ",")} Jt lbr`;
-  }
-  if (vol >= 1e3) {
-    return `${(vol / 1e3).toFixed(1).replace(".", ",")} Rb lbr`;
-  }
-  return `${vol.toLocaleString("id-ID")} lbr`;
+  if (vol >= 1e9) return `${(vol / 1e9).toFixed(2)}B`;
+  if (vol >= 1e6) return `${(vol / 1e6).toFixed(2)}M`;
+  if (vol >= 1e3) return `${(vol / 1e3).toFixed(1)}K`;
+  return vol.toLocaleString("id-ID");
 }
 
 function formatPriceOpt(val: number | string | null | undefined): string {
@@ -49,12 +44,12 @@ function formatPriceOpt(val: number | string | null | undefined): string {
   return "—";
 }
 
-/**
- * 4-Card Live Market Summary & 3-Source Price Consensus Strip.
- * Anchored cleanly underneath InteractiveCharts inside the left equal-height column
- * so the Desktop hero grid stays 100% flush with DecisionPanel (zero empty black void!).
- */
-export function LiveMarketSummaryStrip() {
+export function LiveMarketSummaryStrip({
+  compact = false,
+}: {
+  compact?: boolean;
+}) {
+  const { ui } = useT();
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const compareData = useMarketDataStore((s) => s.compareData);
   const compareLoading = useMarketDataStore((s) => s.compareLoading);
@@ -64,18 +59,29 @@ export function LiveMarketSummaryStrip() {
 
   if (compareLoading && !snap) {
     return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div
+        className={cn(
+          "grid gap-2.5",
+          compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
+        )}
+      >
         {[0, 1, 2, 3].map((i) => (
           <div
             key={i}
-            className="h-[104px] animate-pulse rounded-xl border border-border-subtle bg-surface p-3.5"
+            className="h-24 animate-pulse rounded-xl border border-border-subtle bg-canvas/80 p-3"
           />
         ))}
       </div>
     );
   }
 
-  if (!snap) return null;
+  if (!snap) {
+    return (
+      <p className="py-6 text-center text-xs text-ink-muted">
+        {ui.common.noData}
+      </p>
+    );
+  }
 
   const low52 = snap.low52w ?? null;
   const high52 = snap.high52w ?? null;
@@ -100,25 +106,28 @@ export function LiveMarketSummaryStrip() {
 
   return (
     <div
-      aria-label={`Ringkasan pasar live dan konsensus harga ${focusedTicker}`}
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      aria-label={`Live market stats ${focusedTicker}`}
+      className={cn(
+        "grid gap-2.5",
+        compact ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2 xl:grid-cols-4"
+      )}
     >
-      {/* Card 1: 52-Week Range Bar */}
-      <div className="flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-3.5">
+      {/* 52-Week Range */}
+      <div className="rounded-xl border border-border-subtle bg-canvas/70 p-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-            <Gauge className="h-3.5 w-3.5 text-info" />
-            Rentang 52 Minggu
+            <Gauge className="h-3.5 w-3.5 text-accent" />
+            {ui.inspector.week52Range}
           </span>
           {has52w && (
-            <span className="font-mono text-[11px] font-semibold text-ink-secondary tabular-nums">
+            <span className="font-mono text-[11px] font-semibold text-ink tabular-nums">
               {Math.round(pos52Pct)}%
             </span>
           )}
         </div>
 
         <div className="mt-2.5">
-          <div className="relative h-2 w-full overflow-hidden rounded-full bg-elevated">
+          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-elevated">
             <div
               className="h-full rounded-full bg-gradient-to-r from-negative/70 via-caution/70 to-positive/80"
               style={{ width: `${pos52Pct}%` }}
@@ -131,35 +140,35 @@ export function LiveMarketSummaryStrip() {
               />
             )}
           </div>
-          <div className="mt-1.5 flex items-center justify-between font-sans text-[11px] font-medium text-ink-secondary tabular-nums">
+          <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-ink-secondary tabular-nums">
             <span>L: {low52 ? formatRupiah(Math.round(low52)) : "—"}</span>
             <span>H: {high52 ? formatRupiah(Math.round(high52)) : "—"}</span>
           </div>
         </div>
       </div>
 
-      {/* Card 2: Market Cap & Live Volume */}
-      <div className="flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-3.5">
+      {/* Market Cap & Volume */}
+      <div className="rounded-xl border border-border-subtle bg-canvas/70 p-3.5">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
           <BarChart2 className="h-3.5 w-3.5 text-ink-secondary" />
-          Kapitalisasi &amp; Volume
+          {ui.common.marketCap} &amp; {ui.common.volume}
         </span>
-        <div className="mt-2">
+        <div className="mt-2 flex items-baseline justify-between gap-2">
           <p className="font-sans text-base font-bold tracking-tight text-ink tabular-nums">
-            {formatMarketCapId(snap.marketCap)}
+            {formatMarketCap(snap.marketCap)}
           </p>
-          <p className="mt-0.5 text-xs text-ink-muted tabular-nums">
-            Vol: <strong className="font-medium text-ink-secondary">{formatVolumeId(snap.volume)}</strong>
+          <p className="font-mono text-xs text-ink-muted tabular-nums">
+            Vol: <strong className="font-semibold text-ink">{formatVolume(snap.volume)}</strong>
           </p>
         </div>
       </div>
 
-      {/* Card 3: 3-Source Live Price Consensus (TV • YF • GF) */}
-      <div className="flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-3.5">
+      {/* 3-Source Live Price Consensus */}
+      <div className="rounded-xl border border-border-subtle bg-canvas/70 p-3.5">
         <div className="flex items-center justify-between gap-1">
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
             <ShieldCheck className="h-3.5 w-3.5 text-positive" />
-            Konsensus 3 Sumber
+            {ui.inspector.sourceConsensus}
           </span>
           <span
             className={cn(
@@ -171,7 +180,7 @@ export function LiveMarketSummaryStrip() {
                   : "bg-info-soft text-info"
             )}
           >
-            Δ {spreadPct.toFixed(2).replace(".", ",")}%
+            Δ {spreadPct.toFixed(2)}%
           </span>
         </div>
 
@@ -183,9 +192,9 @@ export function LiveMarketSummaryStrip() {
           ].map((src) => (
             <div
               key={src.code}
-              className="rounded-md border border-border-subtle bg-canvas px-1 py-1"
+              className="rounded-lg border border-border-subtle bg-surface px-1.5 py-1.5"
             >
-              <span className="block font-mono text-[10px] font-semibold text-ink-muted">
+              <span className="block font-mono text-[9px] font-semibold text-ink-muted">
                 {src.code}
               </span>
               <span className="block font-sans text-xs font-bold text-ink tabular-nums">
@@ -196,14 +205,14 @@ export function LiveMarketSummaryStrip() {
         </div>
       </div>
 
-      {/* Card 4: Momentum Snapshot (vs MA200, RSI 14, ATR %) */}
-      <div className="flex flex-col justify-between rounded-xl border border-border-subtle bg-surface p-3.5">
+      {/* Technical Momentum Snapshot */}
+      <div className="rounded-xl border border-border-subtle bg-canvas/70 p-3.5">
         <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
           <Activity className="h-3.5 w-3.5 text-positive" />
-          Snapshot Momentum
+          Momentum
         </span>
 
-        <div className="mt-2 grid grid-cols-3 gap-1.5 font-sans tabular-nums">
+        <div className="mt-2 grid grid-cols-3 gap-2 font-sans tabular-nums">
           <div>
             <span className="block text-[10px] text-ink-muted">vs MA200</span>
             <strong
@@ -233,13 +242,13 @@ export function LiveMarketSummaryStrip() {
                       : "text-ink"
               )}
             >
-              {rsi14 !== null ? rsi14.toFixed(1).replace(".", ",") : "—"}
+              {rsi14 !== null ? rsi14.toFixed(1) : "—"}
             </strong>
           </div>
           <div>
             <span className="block text-[10px] text-ink-muted">ATR %</span>
             <strong className="text-xs font-bold text-ink">
-              {atrPct !== null ? `${atrPct.toFixed(2).replace(".", ",")}%` : "—"}
+              {atrPct !== null ? `${atrPct.toFixed(2)}%` : "—"}
             </strong>
           </div>
         </div>

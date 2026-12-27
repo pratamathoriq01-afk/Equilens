@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-export type NavTab = "komparasi" | "watchlist" | "keuangan" | "jurnal";
+export type NavTab = "komparasi" | "screener" | "demo" | "watchlist" | "keuangan" | "jurnal";
 export type StockModalMode = "add" | "swap";
 
 interface WorkspaceUiState {

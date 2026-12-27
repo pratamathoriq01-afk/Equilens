@@ -106,17 +106,31 @@ class SupabaseManager:
         self._client: Client | None = None
         self._client_lock = threading.Lock()
         self._fallback_lock = threading.Lock()
+        self._remote_backoff_until: float = 0.0
 
-        # Fast TTL caches: 15s live quotes, 15m (900s) 5Y OHLCV history, 5m directory
-        self.live_cache = TTLCache(default_ttl=15.0, max_entries=1500)
-        self.chart_cache = TTLCache(default_ttl=900.0, max_entries=600)
+        # Multi-tier fast TTL caches
+        self.live_cache = TTLCache(default_ttl=20.0, max_entries=1500)
+        self.ticker_cache = TTLCache(default_ttl=25.0, max_entries=2000)
+        self.gf_cache = TTLCache(default_ttl=90.0, max_entries=1000)
+        self.chart_cache = TTLCache(default_ttl=900.0, max_entries=800)
         self.directory_cache = TTLCache(default_ttl=300.0, max_entries=20)
+        self.news_cache = TTLCache(default_ttl=300.0, max_entries=400)
+        self.pulse_cache = TTLCache(default_ttl=60.0, max_entries=20)
 
         self._fallback_data: dict[str, dict[str, Any]] = self._load_local_fallback()
 
     @property
     def is_configured(self) -> bool:
         return bool(self.url and self.write_key)
+
+    def _can_try_remote(self) -> bool:
+        return self.is_configured and time.monotonic() >= self._remote_backoff_until
+
+    def _note_remote_failure(self, cooldown_sec: float = 45.0) -> None:
+        self._remote_backoff_until = time.monotonic() + cooldown_sec
+
+    def _note_remote_success(self) -> None:
+        self._remote_backoff_until = 0.0
 
     def _get_client(self) -> Client | None:
         if not self.is_configured:
@@ -183,6 +197,7 @@ class SupabaseManager:
                 .limit(1)
                 .execute()
             )
+            self._note_remote_success()
             latency_ms = round((time.perf_counter() - start) * 1000.0, 1)
             total = res.count if res.count is not None else len(res.data or [])
             return {
@@ -193,6 +208,7 @@ class SupabaseManager:
                 "error": None,
             }
         except Exception as exc:
+            self._note_remote_failure(45.0)
             latency_ms = round((time.perf_counter() - start) * 1000.0, 1)
             return {
                 "healthy": False,
@@ -202,8 +218,22 @@ class SupabaseManager:
                 "error": str(exc)[:220],
             }
 
+    async def _run_with_fast_timeout(self, sync_fn, *args, timeout_sec: float = 2.8, fallback_val=None):
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(sync_fn, *args), timeout=timeout_sec)
+        except asyncio.TimeoutError:
+            self._note_remote_failure(45.0)
+            return fallback_val
+
     async def check_health(self) -> dict[str, Any]:
-        return await asyncio.to_thread(self.check_health_sync)
+        fallback = {
+            "healthy": False,
+            "latency_ms": 2800.0,
+            "master_count": len(self._fallback_data["master_emiten"]),
+            "mode": "local_fallback",
+            "error": "Supabase remote timeout (>2.8s); memakai cache lokal 841 emiten.",
+        }
+        return await self._run_with_fast_timeout(self.check_health_sync, timeout_sec=2.8, fallback_val=fallback)
 
     # ------------------------------------------------------------------
     # KAMAR 1: master_emiten (on_conflict="ticker")
@@ -267,7 +297,7 @@ class SupabaseManager:
         if cached is not None:
             return cached
 
-        client = self._get_client()
+        client = self._get_client() if self._can_try_remote() else None
         if client is not None:
             try:
                 all_rows: list[dict[str, Any]] = []
@@ -288,6 +318,7 @@ class SupabaseManager:
                     offset += page_size
 
                 if all_rows:
+                    self._note_remote_success()
                     with self._fallback_lock:
                         for row in all_rows:
                             t = row.get("ticker")
@@ -296,7 +327,7 @@ class SupabaseManager:
                     self.directory_cache.set("master_all", all_rows)
                     return all_rows
             except Exception:
-                pass
+                self._note_remote_failure(45.0)
 
         fallback_rows = list(self._fallback_data["master_emiten"].values())
         if fallback_rows:
@@ -311,7 +342,7 @@ class SupabaseManager:
         if not clean:
             return {}
 
-        client = self._get_client()
+        client = self._get_client() if self._can_try_remote() else None
         if client is not None:
             try:
                 res = (
@@ -320,6 +351,7 @@ class SupabaseManager:
                     .in_("ticker", clean)
                     .execute()
                 )
+                self._note_remote_success()
                 rows = res.data or []
                 if rows:
                     mapping = {r["ticker"]: r for r in rows if r.get("ticker")}
@@ -327,7 +359,7 @@ class SupabaseManager:
                         self._fallback_data["master_emiten"].update(mapping)
                     return mapping
             except Exception:
-                pass
+                self._note_remote_failure(45.0)
 
         return {
             t: self._fallback_data["master_emiten"][t]
@@ -336,7 +368,15 @@ class SupabaseManager:
         }
 
     async def fetch_master_by_tickers(self, tickers: list[str]) -> dict[str, dict[str, Any]]:
-        return await asyncio.to_thread(self.fetch_master_by_tickers_sync, tickers)
+        clean = [t.strip().upper() for t in tickers if t.strip()]
+        fallback = {
+            t: self._fallback_data["master_emiten"][t]
+            for t in clean
+            if t in self._fallback_data["master_emiten"]
+        }
+        return await self._run_with_fast_timeout(
+            self.fetch_master_by_tickers_sync, tickers, timeout_sec=2.5, fallback_val=fallback
+        )
 
     # ------------------------------------------------------------------
     # KAMAR 2: fundamental_kuartal (on_conflict="ticker,period")
@@ -436,7 +476,7 @@ class SupabaseManager:
             return {}
 
         rows: list[dict[str, Any]] = []
-        client = self._get_client()
+        client = self._get_client() if self._can_try_remote() else None
         if client is not None:
             try:
                 res = (
@@ -445,8 +485,10 @@ class SupabaseManager:
                     .in_("ticker", clean)
                     .execute()
                 )
+                self._note_remote_success()
                 rows = res.data or []
             except Exception:
+                self._note_remote_failure(45.0)
                 rows = []
 
         if not rows:
@@ -478,7 +520,16 @@ class SupabaseManager:
     async def fetch_fundamentals_by_tickers(
         self, tickers: list[str]
     ) -> dict[str, dict[str, Any]]:
-        return await asyncio.to_thread(self.fetch_fundamentals_by_tickers_sync, tickers)
+        clean = [t.strip().upper() for t in tickers if t.strip()]
+        fallback: dict[str, dict[str, Any]] = {}
+        with self._fallback_lock:
+            for item in self._fallback_data["fundamental_kuartal"].values():
+                t = item.get("ticker")
+                if t in clean and t not in fallback:
+                    fallback[t] = item
+        return await self._run_with_fast_timeout(
+            self.fetch_fundamentals_by_tickers_sync, tickers, timeout_sec=2.5, fallback_val=fallback
+        )
 
     # ------------------------------------------------------------------
     # KAMAR 3: live_market_cache (on_conflict="ticker")
@@ -552,7 +603,7 @@ class SupabaseManager:
         if not clean:
             return {}
 
-        client = self._get_client()
+        client = self._get_client() if self._can_try_remote() else None
         if client is not None:
             try:
                 res = (
@@ -561,6 +612,7 @@ class SupabaseManager:
                     .in_("ticker", clean)
                     .execute()
                 )
+                self._note_remote_success()
                 rows = res.data or []
                 if rows:
                     mapping = {r["ticker"]: r for r in rows if r.get("ticker")}
@@ -568,7 +620,7 @@ class SupabaseManager:
                         self._fallback_data["live_market_cache"].update(mapping)
                     return mapping
             except Exception:
-                pass
+                self._note_remote_failure(45.0)
 
         return {
             t: self._fallback_data["live_market_cache"][t]
@@ -579,14 +631,22 @@ class SupabaseManager:
     async def fetch_live_cache_by_tickers(
         self, tickers: list[str]
     ) -> dict[str, dict[str, Any]]:
-        return await asyncio.to_thread(self.fetch_live_cache_by_tickers_sync, tickers)
+        clean = [t.strip().upper() for t in tickers if t.strip()]
+        fallback = {
+            t: self._fallback_data["live_market_cache"][t]
+            for t in clean
+            if t in self._fallback_data["live_market_cache"]
+        }
+        return await self._run_with_fast_timeout(
+            self.fetch_live_cache_by_tickers_sync, tickers, timeout_sec=2.5, fallback_val=fallback
+        )
 
     def fetch_all_live_market_caps_sync(self) -> dict[str, dict[str, Any]]:
         cached = self.directory_cache.get("live_caps")
         if cached is not None:
             return cached
 
-        client = self._get_client()
+        client = self._get_client() if self._can_try_remote() else None
         if client is not None:
             try:
                 mapping: dict[str, dict[str, Any]] = {}
@@ -608,10 +668,11 @@ class SupabaseManager:
                         break
                     offset += page_size
                 if mapping:
+                    self._note_remote_success()
                     self.directory_cache.set("live_caps", mapping, ttl=60.0)
                     return mapping
             except Exception:
-                pass
+                self._note_remote_failure(45.0)
 
         return dict(self._fallback_data["live_market_cache"])
 

@@ -145,6 +145,7 @@ export interface LiveTechnicalSnapshot {
   maxDrawdown1Y: number | null;
   support1: number | null;
   resistance1: number | null;
+  sparkline30d?: number[];
 }
 
 export interface LiveStockItem {
@@ -170,6 +171,32 @@ export interface PriceZonesApi {
   riskRewardRatio: number;
 }
 
+export interface ScoreBreakdownFactor {
+  metric: string;
+  observed: string;
+  benchmark: string;
+  delta: number;
+  status: "positive" | "neutral" | "negative";
+  note: string;
+}
+
+export interface ScoreBreakdownPillar {
+  key: "valuation" | "profitability" | "health" | "technical";
+  title: string;
+  score: number;
+  maxScore: number;
+  baseScore: number;
+  factors: ScoreBreakdownFactor[];
+}
+
+export interface MarketSessionInfo {
+  status: "open_session_1" | "open_session_2" | "break" | "pre_open" | "closed";
+  isOpen: boolean;
+  label: string;
+  shortLabel: string;
+  wibTime: string;
+}
+
 export interface DecisionProfileApi {
   ticker: string;
   verdictStatus: "AKUMULASI BERTAHAP" | "TUNGGU KOREKSI" | "WASPADA / HINDARI";
@@ -180,6 +207,7 @@ export interface DecisionProfileApi {
     health: number;
     technical: number;
   };
+  scoreBreakdown?: ScoreBreakdownPillar[];
   priceZones: PriceZonesApi;
   simpleNarrative: {
     reasons: string[];
@@ -270,11 +298,14 @@ export interface CompareApiResponse {
   historical5YBenchmarksByTicker: Record<string, BenchmarkApiData>;
   dataWarnings: Record<string, string[]>;
   sourceHealth: Record<string, SourceCircuitStatus>;
+  marketSession?: MarketSessionInfo;
   syncedAt: string;
 }
 
+export type ChartTimeframe = "1D" | "5D" | "1M" | "3M" | "1Y" | "5Y";
+
 export interface ChartOhlcvBar {
-  time: string;
+  time: string | number;
   open: number;
   high: number;
   low: number;
@@ -283,7 +314,7 @@ export interface ChartOhlcvBar {
 }
 
 export interface ChartLinePoint {
-  time: string;
+  time: string | number;
   value: number;
 }
 
@@ -296,7 +327,8 @@ export interface ChartCompareSeriesApi {
 
 export interface ChartApiResponse {
   ticker: string;
-  timeframe: "1M" | "3M" | "1Y" | "5Y";
+  timeframe: ChartTimeframe;
+  isIntraday?: boolean;
   bars: ChartOhlcvBar[];
   ma20: ChartLinePoint[];
   ma200: ChartLinePoint[];
@@ -310,8 +342,102 @@ export interface ChartApiResponse {
   priceZones: PriceZonesApi | null;
   compareSeries: ChartCompareSeriesApi[];
   includesIhsgBenchmark: boolean;
+  marketSession?: MarketSessionInfo;
   source: string;
   dataWarnings: string[];
+  syncedAt: string;
+}
+
+export interface StreamQuoteTick {
+  ticker: string;
+  price: number;
+  open: number;
+  high: number;
+  low: number;
+  prevClose: number;
+  change: number;
+  changePercent: number;
+  volume: number;
+  direction?: "up" | "down" | "flat";
+  tickSeq?: number;
+}
+
+export interface StreamTickEnvelope {
+  quotes: Record<string, StreamQuoteTick>;
+  timeUnix: number;
+  dateWib: string;
+  marketSession: MarketSessionInfo;
+  syncedAt: string;
+}
+
+export interface MarketPulseItem {
+  id: string;
+  symbol: string;
+  label: string;
+  unit: "pts" | "idr" | "usd";
+  price: number;
+  change: number;
+  changePercent: number;
+}
+
+export interface MarketPulseApiResponse {
+  items: MarketPulseItem[];
+  marketSession: MarketSessionInfo;
+  syncedAt: string;
+}
+
+export type NewsScope = "stock" | "national" | "international" | "all";
+
+export interface MarketNewsItem {
+  title: string;
+  url: string;
+  publisher: string;
+  publishedAt: string | null;
+  relativeTime: string;
+  timestamp: number;
+  sentiment: "positive" | "neutral" | "negative";
+  region?: "ID" | "GLOBAL";
+  isBreaking?: boolean;
+}
+
+export interface MarketNewsApiResponse {
+  scope: NewsScope;
+  ticker: string;
+  total: number;
+  sentimentSummary: {
+    positive: number;
+    neutral: number;
+    negative: number;
+  };
+  regionSummary?: {
+    national: number;
+    international: number;
+  };
+  items: MarketNewsItem[];
+  syncedAt: string;
+}
+
+export interface ScreenerStockItem {
+  ticker: string;
+  name: string;
+  sector: string;
+  subsector: string;
+  accountingType: AccountingType;
+  price: number;
+  changePercent: number;
+  marketCap: number | null;
+  volume: number;
+  quantScore: number | null;
+  verdictStatus: string | null;
+}
+
+export interface ScreenerApiResponse {
+  sort: "score" | "gainers" | "losers" | "mcap" | "active";
+  sector: string;
+  totalUniverse: number;
+  totalMatched: number;
+  sectors: string[];
+  items: ScreenerStockItem[];
   syncedAt: string;
 }
 

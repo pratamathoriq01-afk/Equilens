@@ -5,32 +5,38 @@ import {
   ArrowLeftRight,
   BarChart3,
   Bookmark,
+  Compass,
   NotebookPen,
+  Wallet,
 } from "lucide-react";
+import { useT } from "@/lib/i18n";
 import { useWorkspaceStore, type NavTab } from "@/store/useWorkspaceStore";
 import { cn } from "@/lib/utils";
 
-const MOBILE_TABS: {
-  id: NavTab;
-  label: string;
-  Icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { id: "komparasi", label: "Komparasi", Icon: ArrowLeftRight },
-  { id: "watchlist", label: "Watchlist", Icon: Bookmark },
-  { id: "keuangan", label: "Keuangan", Icon: BarChart3 },
-  { id: "jurnal", label: "Jurnal", Icon: NotebookPen },
-];
-
 export function MobileBottomNav() {
+  const { t } = useT();
   const { activeTab, setActiveTab } = useWorkspaceStore();
+
+  const tabs: {
+    id: NavTab;
+    label: string;
+    Icon: React.ComponentType<{ className?: string }>;
+  }[] = [
+    { id: "komparasi", label: t.nav.komparasi, Icon: ArrowLeftRight },
+    { id: "screener", label: t.nav.screener, Icon: Compass },
+    { id: "demo", label: t.nav.demo, Icon: Wallet },
+    { id: "watchlist", label: t.nav.watchlist, Icon: Bookmark },
+    { id: "keuangan", label: t.nav.keuangan, Icon: BarChart3 },
+    { id: "jurnal", label: t.nav.jurnal, Icon: NotebookPen },
+  ];
 
   return (
     <nav
-      aria-label="Navigasi bawah mobile"
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-border-subtle bg-surface/95 backdrop-blur-md md:hidden"
+      aria-label="Mobile navigation"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border-subtle bg-surface/95 backdrop-blur-md lg:hidden"
     >
-      <div className="mx-auto grid h-[60px] max-w-md grid-cols-4 items-center px-2 pb-[env(safe-area-inset-bottom,0px)]">
-        {MOBILE_TABS.map(({ id, label, Icon }) => {
+      <div className="mx-auto grid h-[60px] max-w-lg grid-cols-6 items-center px-1 pb-[env(safe-area-inset-bottom,0px)]">
+        {tabs.map(({ id, label, Icon }) => {
           const isActive = activeTab === id;
           return (
             <button
@@ -39,16 +45,19 @@ export function MobileBottomNav() {
               onClick={() => setActiveTab(id)}
               aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-lg transition-colors",
+                "flex min-h-[44px] flex-col items-center justify-center gap-1 rounded-lg px-0.5 transition-colors",
                 isActive ? "text-ink" : "text-ink-muted hover:text-ink-secondary"
               )}
             >
               <Icon
-                className={cn("h-4 w-4", isActive ? "stroke-[2.25]" : "stroke-[1.75]")}
+                className={cn(
+                  "h-4 w-4 shrink-0",
+                  isActive ? "stroke-[2.25]" : "stroke-[1.75]"
+                )}
               />
               <span
                 className={cn(
-                  "text-xs leading-none",
+                  "max-w-full truncate text-[10px] leading-none",
                   isActive ? "font-semibold" : "font-medium"
                 )}
               >

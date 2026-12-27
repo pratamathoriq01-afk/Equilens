@@ -3,69 +3,75 @@
 /* Tailwind CSS v4: bind dark: variant strictly to .dark class for next-themes Light/Dark/System */
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* EquiLens v2 WCAG 2.1 AA Color & Surface System */
+/* EquiLens v6 — Institutional Luxury Surface & Color System ("Alabaster & Obsidian Precision") */
 :root {
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #f6f7f9;
   --bg-surface: #ffffff;
-  --bg-elevated: #f1f5f9;
-  --border-subtle: #e2e8f0;
-  --border-strong: #cbd5e1;
+  --bg-elevated: #eff2f6;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --border-strong: rgba(15, 23, 42, 0.16);
 
-  --ink-primary: #0f172a;
-  --ink-secondary: #475569;
-  --ink-muted: #64748b;
+  --ink-primary: #0b1220;
+  --ink-secondary: #475467;
+  --ink-muted: #667085;
 
-  --cta-bg: #0f172a;
-  --cta-bg-hover: #1e293b;
+  --accent-brand: #9a7b2c;
+  --accent-brand-soft: rgba(154, 123, 44, 0.09);
+
+  --cta-bg: #0b1220;
+  --cta-bg-hover: #1d2939;
   --cta-fg: #ffffff;
 
-  --positive: #047857;
-  --positive-soft: #ecfdf5;
-  --positive-border: #a7f3d0;
+  --positive: #059669;
+  --positive-soft: rgba(5, 150, 105, 0.08);
+  --positive-border: rgba(5, 150, 105, 0.22);
 
-  --negative: #be123c;
-  --negative-soft: #fff1f2;
-  --negative-border: #fecdd3;
+  --negative: #e11d48;
+  --negative-soft: rgba(225, 29, 72, 0.08);
+  --negative-border: rgba(225, 29, 72, 0.22);
 
-  --caution: #92400e;
-  --caution-soft: #fef3c7;
-  --caution-border: #fde68a;
+  --caution: #b45309;
+  --caution-soft: rgba(180, 83, 9, 0.08);
+  --caution-border: rgba(180, 83, 9, 0.22);
 
-  --info: #1d4ed8;
-  --info-soft: #eff6ff;
-  --info-border: #bfdbfe;
+  --info: #2563eb;
+  --info-soft: rgba(37, 99, 235, 0.08);
+  --info-border: rgba(37, 99, 235, 0.22);
 }
 
 .dark {
-  --bg-canvas: #0b0f19;
-  --bg-surface: #111827;
-  --bg-elevated: #1a2234;
-  --border-subtle: #1f2937;
-  --border-strong: #334155;
+  --bg-canvas: #06080d;
+  --bg-surface: #0c1018;
+  --bg-elevated: #141a26;
+  --border-subtle: rgba(255, 255, 255, 0.068);
+  --border-strong: rgba(255, 255, 255, 0.14);
 
-  --ink-primary: #f8fafc;
-  --ink-secondary: #cbd5e1;
-  --ink-muted: #94a3b8;
+  --ink-primary: #f3f5f9;
+  --ink-secondary: #9ba5b8;
+  --ink-muted: #657086;
 
-  --cta-bg: #f8fafc;
-  --cta-bg-hover: #e2e8f0;
-  --cta-fg: #0b0f19;
+  --accent-brand: #d4b26a;
+  --accent-brand-soft: rgba(212, 178, 106, 0.11);
 
-  --positive: #34d399;
-  --positive-soft: rgba(16, 185, 129, 0.14);
-  --positive-border: rgba(52, 211, 153, 0.3);
+  --cta-bg: #f3f5f9;
+  --cta-bg-hover: #dce2ee;
+  --cta-fg: #06080d;
 
-  --negative: #fb7185;
-  --negative-soft: rgba(244, 63, 94, 0.14);
-  --negative-border: rgba(251, 113, 133, 0.3);
+  --positive: #10b981;
+  --positive-soft: rgba(16, 185, 129, 0.10);
+  --positive-border: rgba(16, 185, 129, 0.24);
 
-  --caution: #fbbf24;
-  --caution-soft: rgba(245, 158, 11, 0.14);
-  --caution-border: rgba(251, 191, 36, 0.3);
+  --negative: #f43f5e;
+  --negative-soft: rgba(244, 63, 94, 0.10);
+  --negative-border: rgba(244, 63, 94, 0.24);
+
+  --caution: #f59e0b;
+  --caution-soft: rgba(245, 158, 11, 0.10);
+  --caution-border: rgba(245, 158, 11, 0.24);
 
   --info: #60a5fa;
-  --info-soft: rgba(59, 130, 246, 0.16);
-  --info-border: rgba(96, 165, 250, 0.3);
+  --info-soft: rgba(96, 165, 250, 0.11);
+  --info-border: rgba(96, 165, 250, 0.24);
 }
 
 @theme inline {
@@ -82,6 +88,9 @@
   --color-ink: var(--ink-primary);
   --color-ink-secondary: var(--ink-secondary);
   --color-ink-muted: var(--ink-muted);
+
+  --color-accent: var(--accent-brand);
+  --color-accent-soft: var(--accent-brand-soft);
 
   --color-cta: var(--cta-bg);
   --color-cta-hover: var(--cta-bg-hover);
@@ -119,6 +128,14 @@
     font-family: var(--font-sans);
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark body {
+    background-image:
+      radial-gradient(ellipse 80% 45% at 50% -15%, rgba(212, 178, 106, 0.055), transparent 65%),
+      radial-gradient(ellipse 60% 35% at 85% 0%, rgba(16, 185, 129, 0.035), transparent 60%);
+    background-attachment: fixed;
   }
 }
 
@@ -135,10 +152,10 @@
   display: none;
 }
 
-/* Subtle GPU-friendly live price tick flash (zero React setState-in-effect) */
+/* Subtle GPU-friendly live price tick flash */
 @keyframes equilens-tick-up {
   0% {
-    background-color: rgba(16, 185, 129, 0.24);
+    background-color: rgba(16, 185, 129, 0.22);
   }
   100% {
     background-color: transparent;
@@ -147,7 +164,7 @@
 
 @keyframes equilens-tick-down {
   0% {
-    background-color: rgba(244, 63, 94, 0.24);
+    background-color: rgba(244, 63, 94, 0.22);
   }
   100% {
     background-color: transparent;
@@ -162,31 +179,84 @@
   animation: equilens-tick-down 950ms ease-out;
 }
 
-/* Institutional Print / PDF Export Stylesheet */
+/* Institutional Luxury Panel Elevation & Hairline Specular Highlight */
+.luxury-panel {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 10px 28px -18px rgba(15, 23, 42, 0.12);
+}
+
+.dark .luxury-panel {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    0 18px 40px -24px rgba(0, 0, 0, 0.72);
+}
+
+.enterprise-card-glow {
+  box-shadow:
+    0 0 0 1px rgba(154, 123, 44, 0.28),
+    0 12px 28px -16px rgba(15, 23, 42, 0.14);
+}
+
+.dark .enterprise-card-glow {
+  box-shadow:
+    inset 0 1px 0 rgba(212, 178, 106, 0.18),
+    0 0 0 1px rgba(212, 178, 106, 0.28),
+    0 16px 36px -20px rgba(0, 0, 0, 0.85);
+}
+
+/* Crisp custom scrollbars for financial tables & drawers */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+/* Institutional Print / PDF Export Stylesheet (Clean A4 Executive Layout) */
+@page {
+  size: A4 portrait;
+  margin: 14mm 12mm;
+}
+
 @media print {
   html,
   body {
     background: #ffffff !important;
+    background-image: none !important;
     color: #0f172a !important;
     color-scheme: light !important;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
+    font-size: 10pt !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   nav,
   aside,
-  header {
+  header,
+  footer.web-footer {
     display: none !important;
   }
 
   main {
     padding: 0 !important;
+    margin: 0 !important;
     max-width: 100% !important;
   }
 
-  section,
-  article,
-  tr {
+  thead {
+    display: table-header-group;
+  }
+
+  tr,
+  .print-card {
     break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  h2,
+  h3 {
+    break-after: avoid;
+    page-break-after: avoid;
   }
 }

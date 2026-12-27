@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Plus, RefreshCw, RotateCcw, Sparkles, X } from "lucide-react";
 import { formatPercent } from "@/data/stocksCatalog";
+import { useT } from "@/lib/i18n";
 import {
   MAX_STOCKS,
   useStockStore,
@@ -12,13 +13,8 @@ import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { cn } from "@/lib/utils";
 
-const MOBILE_SEGMENTS: { id: MobileActiveTab; label: string }[] = [
-  { id: "komparasi", label: "Komparasi" },
-  { id: "charts", label: "Charts" },
-  { id: "keputusan", label: "Keputusan" },
-];
-
 export function MobileTickerAndTabs() {
+  const { t, ui } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const isSingleStockMode = useStockStore((s) => s.isSingleStockMode);
@@ -34,8 +30,17 @@ export function MobileTickerAndTabs() {
 
   const canAddMore = activeTickers.length < MAX_STOCKS;
 
+  const mobileSegments: { id: MobileActiveTab; label: string }[] = [
+    { id: "komparasi", label: t.nav.komparasi },
+    { id: "charts", label: t.chart.proChart },
+    { id: "keputusan", label: t.decision.title },
+  ];
+
   const stockMap = React.useMemo(() => {
-    const map: Record<string, (NonNullable<typeof compareData>["stocks"])[number]> = {};
+    const map: Record<
+      string,
+      NonNullable<typeof compareData>["stocks"][number]
+    > = {};
     for (const s of compareData?.stocks ?? []) {
       map[s.ticker] = s;
     }
@@ -44,7 +49,7 @@ export function MobileTickerAndTabs() {
 
   return (
     <section
-      aria-label="Strip saham dan tab mobile"
+      aria-label="Mobile stock strip and tabs"
       className="space-y-2.5 lg:hidden"
     >
       <div className="flex items-center gap-2">
@@ -71,22 +76,17 @@ export function MobileTickerAndTabs() {
                 className={cn(
                   "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1 rounded-lg border pl-2.5 pr-1 transition-colors",
                   isFocused
-                    ? "border-ink bg-surface text-ink shadow-xs dark:border-positive/70"
-                    : "border-border-subtle bg-elevated/70 text-ink-secondary hover:bg-surface hover:text-ink"
+                    ? "border-accent bg-surface text-ink shadow-xs"
+                    : "border-border-subtle bg-elevated/60 text-ink-secondary hover:bg-surface hover:text-ink"
                 )}
               >
-                <span
-                  className={cn(
-                    "font-mono text-xs font-semibold whitespace-nowrap",
-                    isFocused ? "text-ink dark:text-positive" : "text-ink"
-                  )}
-                >
+                <span className="font-mono text-xs font-bold text-ink whitespace-nowrap">
                   {ticker}
                 </span>
                 {changePct !== null && (
                   <span
                     className={cn(
-                      "text-[11px] font-medium tabular-nums whitespace-nowrap",
+                      "font-mono text-[11px] font-semibold tabular-nums whitespace-nowrap",
                       isPositive ? "text-positive" : "text-negative"
                     )}
                   >
@@ -101,9 +101,8 @@ export function MobileTickerAndTabs() {
                       e.stopPropagation();
                       openSwapStockModal(ticker);
                     }}
-                    title={`Ganti saham ${ticker}`}
-                    aria-label={`Ganti saham ${ticker}`}
-                    className="ml-0.5 inline-flex h-7 w-7 min-h-7 min-w-7 items-center justify-center rounded-md text-ink-secondary transition-colors hover:bg-elevated hover:text-ink"
+                    aria-label={ui.modals.swapStockTitle}
+                    className="ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-secondary hover:bg-elevated hover:text-ink"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
                   </button>
@@ -114,9 +113,8 @@ export function MobileTickerAndTabs() {
                       e.stopPropagation();
                       removeStock(ticker);
                     }}
-                    title="Hapus dari komparasi"
-                    aria-label={`Hapus ${ticker} dari komparasi`}
-                    className="ml-0.5 inline-flex h-7 w-7 min-h-7 min-w-7 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-negative-soft hover:text-negative"
+                    aria-label={ui.common.delete}
+                    className="ml-0.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-negative-soft hover:text-negative"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -131,9 +129,8 @@ export function MobileTickerAndTabs() {
             <button
               type="button"
               onClick={resetComparison}
-              title={`Sisakan hanya ${focusedTicker}`}
-              aria-label="Reset komparasi ke 1 saham fokus"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary transition-colors hover:bg-elevated hover:text-ink"
+              aria-label={t.strip.reset}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary hover:bg-elevated hover:text-ink"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -143,9 +140,8 @@ export function MobileTickerAndTabs() {
             <button
               type="button"
               onClick={openAddStockModal}
-              aria-label="Tambah saham ke komparasi"
-              title={`Tambah saham (${activeTickers.length}/${MAX_STOCKS})`}
-              className="inline-flex h-9 items-center gap-1 rounded-lg bg-cta px-2.5 text-xs font-semibold text-cta-fg transition-colors hover:bg-cta-hover whitespace-nowrap"
+              aria-label={t.strip.addStock}
+              className="inline-flex h-9 items-center gap-1 rounded-lg bg-cta px-2.5 text-xs font-semibold text-cta-fg hover:bg-cta-hover whitespace-nowrap"
             >
               <Plus className="h-3.5 w-3.5" />
               <span className="font-mono text-[11px]">
@@ -157,20 +153,17 @@ export function MobileTickerAndTabs() {
       </div>
 
       {isSingleStockMode && (
-        <div className="flex items-center gap-1.5 rounded-lg border border-info-border bg-info-soft px-3 py-1.5 text-xs font-medium text-info">
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">
-            Mode Analisis Tunggal (vs Rata-Rata Sektor &amp; Historis Multi-Tahun)
-          </span>
+        <div className="flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 py-1.5 text-xs font-medium text-ink-secondary">
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
+          <span className="truncate">{t.strip.singleMode}</span>
         </div>
       )}
 
       <div
         role="tablist"
-        aria-label="Pilih tampilan analisis mobile"
-        className="grid h-11 w-full grid-cols-3 rounded-xl border border-border-subtle bg-elevated p-1"
+        className="grid h-10 w-full grid-cols-3 rounded-xl border border-border-subtle bg-surface p-1"
       >
-        {MOBILE_SEGMENTS.map((tab) => {
+        {mobileSegments.map((tab) => {
           const isActive = mobileActiveTab === tab.id;
           return (
             <button
@@ -182,7 +175,7 @@ export function MobileTickerAndTabs() {
               className={cn(
                 "flex items-center justify-center rounded-lg text-xs transition-all",
                 isActive
-                  ? "bg-surface font-semibold text-ink shadow-xs"
+                  ? "bg-elevated font-semibold text-ink shadow-xs"
                   : "font-medium text-ink-muted hover:text-ink"
               )}
             >

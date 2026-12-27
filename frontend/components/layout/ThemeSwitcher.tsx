@@ -3,23 +3,14 @@
 import * as React from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
-import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n";
 
 const emptySubscribe = () => () => {};
 
-type ThemeChoice = "system" | "light" | "dark";
-
-const THEME_OPTIONS: {
-  value: ThemeChoice;
-  label: string;
-  Icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { value: "system", label: "Auto (Sistem)", Icon: Monitor },
-  { value: "light", label: "Light Mode", Icon: Sun },
-  { value: "dark", label: "Dark Mode", Icon: Moon },
-];
+type ThemeChoice = "dark" | "light" | "system";
 
 export function ThemeSwitcher() {
+  const { ui } = useT();
   const { theme, setTheme } = useTheme();
   const isMounted = React.useSyncExternalStore(
     emptySubscribe,
@@ -30,58 +21,33 @@ export function ThemeSwitcher() {
   const currentTheme: ThemeChoice =
     isMounted && (theme === "light" || theme === "dark" || theme === "system")
       ? theme
-      : "system";
+      : "dark";
 
   const cycleTheme = () => {
-    const order: ThemeChoice[] = ["system", "light", "dark"];
+    const order: ThemeChoice[] = ["dark", "light", "system"];
     const nextIndex = (order.indexOf(currentTheme) + 1) % order.length;
     setTheme(order[nextIndex]);
   };
 
-  const ActiveMobileIcon =
+  const label =
+    currentTheme === "dark"
+      ? ui.common.themeDark
+      : currentTheme === "light"
+        ? ui.common.themeLight
+        : ui.common.themeSystem;
+
+  const ActiveIcon =
     currentTheme === "dark" ? Moon : currentTheme === "light" ? Sun : Monitor;
 
   return (
-    <>
-      {/* Desktop: 3-state segmented switcher (Auto / Light / Dark) */}
-      <div
-        role="group"
-        aria-label="Pilih tema tampilan"
-        className="hidden sm:inline-flex items-center rounded-lg border border-border-subtle bg-elevated p-0.5"
-      >
-        {THEME_OPTIONS.map(({ value, label, Icon }) => {
-          const isActive = isMounted && currentTheme === value;
-          return (
-            <button
-              key={value}
-              type="button"
-              onClick={() => setTheme(value)}
-              title={label}
-              aria-label={label}
-              aria-pressed={isActive}
-              className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ink",
-                isActive
-                  ? "bg-surface text-ink shadow-xs"
-                  : "text-ink-muted hover:text-ink"
-              )}
-            >
-              <Icon className="h-3.5 w-3.5" />
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Mobile: Compact 40px cycle button */}
-      <button
-        type="button"
-        onClick={cycleTheme}
-        aria-label={`Ganti tema (saat ini: ${currentTheme})`}
-        title="Ganti tema (Auto / Light / Dark)"
-        className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary transition-colors hover:bg-elevated hover:text-ink sm:hidden"
-      >
-        <ActiveMobileIcon className="h-4 w-4" />
-      </button>
-    </>
+    <button
+      type="button"
+      onClick={cycleTheme}
+      aria-label={label}
+      title={`${label} (Dark / Light / System)`}
+      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-canvas/60 text-ink-secondary transition-colors hover:border-border-strong hover:text-ink"
+    >
+      <ActiveIcon className="h-3.5 w-3.5" />
+    </button>
   );
 }

@@ -25,6 +25,72 @@ def now_wib_display() -> str:
     return now_wib().strftime("%d %b %Y, %H:%M WIB")
 
 
+def get_idx_market_session() -> dict[str, Any]:
+    """
+    Official BEI (Indonesia Stock Exchange) Regular Market Trading Hours (WIB / UTC+7):
+      - Mon–Thu: Session I 09:00–12:00, Break 12:00–13:30, Session II 13:30–16:00 (Pre-closing 15:50–16:00)
+      - Friday : Session I 09:00–11:30, Break 11:30–14:00, Session II 14:00–16:00
+      - Sat–Sun: Market Closed
+    """
+    now = now_wib()
+    wd = now.weekday()  # 0=Mon .. 4=Fri, 5=Sat, 6=Sun
+    hhmm = now.hour * 100 + now.minute
+    wib_time = now.strftime("%H:%M WIB")
+
+    if wd >= 5:
+        return {
+            "status": "closed",
+            "isOpen": False,
+            "label": "Bursa Tutup (Akhir Pekan)",
+            "shortLabel": "Bursa Tutup",
+            "wibTime": wib_time,
+        }
+
+    is_friday = wd == 4
+    s1_end = 1130 if is_friday else 1200
+    s2_start = 1400 if is_friday else 1330
+
+    if 845 <= hhmm < 900:
+        return {
+            "status": "pre_open",
+            "isOpen": False,
+            "label": "Pre-Opening BEI (08:45–09:00)",
+            "shortLabel": "Pre-Open",
+            "wibTime": wib_time,
+        }
+    if 900 <= hhmm < s1_end:
+        return {
+            "status": "open_session_1",
+            "isOpen": True,
+            "label": "Bursa Buka • Sesi I Live",
+            "shortLabel": "Sesi I Live",
+            "wibTime": wib_time,
+        }
+    if s1_end <= hhmm < s2_start:
+        return {
+            "status": "break",
+            "isOpen": False,
+            "label": "Istirahat Sesi BEI",
+            "shortLabel": "Istirahat",
+            "wibTime": wib_time,
+        }
+    if s2_start <= hhmm < 1600:
+        return {
+            "status": "open_session_2",
+            "isOpen": True,
+            "label": "Bursa Buka • Sesi II Live",
+            "shortLabel": "Sesi II Live",
+            "wibTime": wib_time,
+        }
+    return {
+        "status": "closed",
+        "isOpen": False,
+        "label": "Bursa Tutup • Harga Penutupan",
+        "shortLabel": "Bursa Tutup",
+        "wibTime": wib_time,
+    }
+
+
 def safe_float(val: Any, default: float | None = None) -> float | None:
     """Safely convert any scalar value to a finite Python float, rejecting bool/NaN/Inf."""
     if val is None or isinstance(val, bool):

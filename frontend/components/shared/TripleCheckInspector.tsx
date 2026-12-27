@@ -15,6 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 import { CATEGORY_DEFINITIONS, formatIdNumber } from "@/lib/fundamentalEngine";
+import { useT } from "@/lib/i18n";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import type {
   EvaluatedMetricRow,
@@ -89,6 +90,7 @@ export function TripleCheckInspector({
   columns,
   initialColumnId,
 }: TripleCheckInspectorProps) {
+  const { t, ui } = useT();
   const compareData = useMarketDataStore((s) => s.compareData);
 
   const [selectedOverride, setSelectedOverride] = React.useState<{
@@ -187,11 +189,11 @@ export function TripleCheckInspector({
       role="dialog"
       aria-modal="true"
       aria-labelledby="triple-check-title"
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-md sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-border-subtle bg-surface shadow-2xl sm:rounded-2xl"
+        className="luxury-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -200,13 +202,13 @@ export function TripleCheckInspector({
             <div className="flex flex-wrap items-center gap-1.5">
               {category && (
                 <span className="rounded border border-border-subtle bg-elevated px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink-secondary">
-                  {category.numberLabel} {category.shortTitle}
+                  {category.numberLabel} {t.matrix.categories[category.id]}
                 </span>
               )}
               {row.metric.isLiveReactive && (
                 <span className="inline-flex items-center gap-1 rounded border border-info-border bg-info-soft px-1.5 py-0.5 text-[11px] font-semibold text-info">
                   <Zap className="h-3 w-3" />
-                  Reaktif Live Price
+                  {ui.matrixExtra.legendReactive}
                 </span>
               )}
             </div>
@@ -221,7 +223,7 @@ export function TripleCheckInspector({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup inspektor audit"
+            aria-label={ui.common.close}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-canvas text-ink-secondary transition-colors hover:bg-elevated hover:text-ink"
           >
             <X className="h-4 w-4" />
@@ -233,7 +235,7 @@ export function TripleCheckInspector({
           {/* Column Switcher Pills */}
           <div>
             <span className="mb-1.5 block text-[11px] font-semibold tracking-wider text-ink-muted uppercase">
-              Pilih Kolom untuk Diaudit
+              {ui.modals.tripleCheckTitle}
             </span>
             <div className="flex flex-wrap gap-1.5">
               {columns.map((col) => {

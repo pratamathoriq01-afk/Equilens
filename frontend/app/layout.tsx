@@ -26,9 +26,36 @@ const ibmPlexMono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "EquiLens — Analitik Saham BEI & Perspektif Keputusan Investor",
+  metadataBase: new URL(
+    process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"
+  ),
+  title:
+    "EquiLens Enterprise — Terminal Analitik Saham BEI & Explainable Quant Score",
   description:
-    "Platform komparasi fundamental lintas sektor BEI, visualisasi zona harga, dan kerangka keputusan investor yang objektif.",
+    "Platform analitik fundamental 841+ emiten BEI, Pro Trading Chart dengan indikator & drawing tools, Explainable Quant Score (XAI), live SSE tick, dan berita pasar real-time.",
+  keywords: [
+    "EquiLens",
+    "Saham BEI",
+    "IDX Analytics",
+    "Quant Score",
+    "TradingView Chart",
+    "Analisis Fundamental Indonesia",
+    "Screener Saham IDX",
+  ],
+  openGraph: {
+    title: "EquiLens Enterprise — Institutional IDX Analytics Terminal",
+    description:
+      "Komparasi 30 indikator fundamental lintas sektor, Pro Trading Chart interaktif, Explainable Quant Score (XAI), dan berita pasar live untuk 841+ emiten BEI.",
+    type: "website",
+    locale: "id_ID",
+    siteName: "EquiLens",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "EquiLens Enterprise — Institutional IDX Analytics Terminal",
+    description:
+      "Terminal riset saham BEI: 30 indikator fundamental, Pro Trading Chart, Explainable Quant Score (XAI), & Live Market News.",
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -41,7 +68,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full bg-canvas font-sans text-ink">
         <ThemeProvider
           attribute="class"
-          defaultTheme="system"
+          defaultTheme="dark"
           enableSystem
           disableTransitionOnChange
         >

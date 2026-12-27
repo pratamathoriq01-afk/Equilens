@@ -783,8 +783,10 @@ function buildStockSubLabel(
     case "zmijewski_x":
       return rawValue < 0 ? "Sehat (Non-Distress)" : "Risiko Distress";
     case "ocf":
+      if (isBank && rawValue <= 0) return "Ekspansi Kredit Bank";
       return rawValue <= 0 ? "Arus Kas Negatif" : "Kas Operasi Positif";
     case "fcf":
+      if (isBank && rawValue <= 0) return "Struktur Arus Kas Bank";
       return rawValue <= 0 ? "FCF Negatif" : "Surplus Kas Bebas";
     case "capex": {
       const capexRatio = safeDivide(Math.abs(rawValue), Math.max(1, anchor?.ocfBillion ?? 0));

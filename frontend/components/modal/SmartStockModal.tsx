@@ -18,6 +18,7 @@ import {
   formatRupiah,
 } from "@/data/stocksCatalog";
 import { searchStocksApi } from "@/lib/apiClient";
+import { localizeSectorName, useT } from "@/lib/i18n";
 import { MAX_STOCKS, useStockStore } from "@/store/useStockStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import type { SearchStockResultItem } from "@/types/fundamental";
@@ -42,6 +43,7 @@ const EMPTY_QUERY_LIMIT = 8;
 const SEARCH_QUERY_LIMIT = 12;
 
 export function SmartStockModal() {
+  const { ui, locale } = useT();
   const isOpen = useWorkspaceStore((s) => s.isStockModalOpen);
   const mode = useWorkspaceStore((s) => s.stockModalMode);
   const swapTargetTicker = useWorkspaceStore((s) => s.swapTargetTicker);
@@ -193,13 +195,13 @@ export function SmartStockModal() {
     >
       <div
         onClick={handleClose}
-        className="absolute inset-0 bg-slate-950/50 backdrop-blur-[2px]"
+        className="absolute inset-0 bg-black/65 backdrop-blur-md"
       />
 
-      <div className="relative flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border-subtle bg-surface shadow-2xl">
+      <div className="luxury-panel relative flex max-h-[82vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-border-subtle px-4 py-3.5 sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-elevated text-ink">
+            <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border-strong bg-elevated text-accent">
               {isSwapMode ? (
                 <ArrowRightLeft className="h-4 w-4" />
               ) : (
@@ -210,22 +212,20 @@ export function SmartStockModal() {
               <h2 className="font-display text-sm font-bold text-ink sm:text-base">
                 {isSwapMode ? (
                   <>
-                    Mengganti{" "}
-                    <span className="font-mono text-positive">
+                    {ui.modals.swapStockTitle}:{" "}
+                    <span className="font-mono text-accent">
                       {swapTargetTicker}
-                    </span>{" "}
-                    &rarr; Pilih Pengganti
+                    </span>
                   </>
                 ) : (
-                  "Cari & Tambah Emiten BEI (Live Database)"
+                  ui.modals.searchStockTitle
                 )}
               </h2>
               <p className="text-xs text-ink-muted">
-                {isSwapMode
-                  ? "Posisi kolom komparasi dipertahankan (in-place swap)."
-                  : isSlotsFull
-                    ? `Slot penuh (${MAX_STOCKS}/${MAX_STOCKS}) — pilih emiten untuk mengganti ${focusedTicker} atau buka tunggal.`
-                    : `Slot ${activeTickers.length}/${MAX_STOCKS} terisi • Terhubung ke ${totalUniverse > 0 ? totalUniverse.toLocaleString("id-ID") : "840+"} emiten BEI.`}
+                {activeTickers.length}/{MAX_STOCKS} •{" "}
+                {totalUniverse > 0
+                  ? `${totalUniverse.toLocaleString("id-ID")} IDX`
+                  : "841+ IDX"}
               </p>
             </div>
           </div>
@@ -233,7 +233,7 @@ export function SmartStockModal() {
           <button
             type="button"
             onClick={handleClose}
-            aria-label="Tutup modal pencarian saham"
+            aria-label={ui.common.close}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
           >
             <X className="h-4 w-4" />
@@ -248,8 +248,8 @@ export function SmartStockModal() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Ketik kode 4 huruf (mis. BBCA, BRIS, GGRM, AMRT) atau nama perusahaan..."
-              className="h-11 w-full rounded-xl border border-border-subtle bg-canvas pr-16 pl-10 text-sm text-ink placeholder:text-ink-muted focus:border-ink focus:outline-none"
+              placeholder={ui.modals.searchStockPlaceholder}
+              className="h-11 w-full rounded-xl border border-border-subtle bg-canvas pr-16 pl-10 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none"
             />
             {loading ? (
               <Loader2 className="absolute right-3 h-4 w-4 animate-spin text-ink-muted" />
@@ -260,7 +260,7 @@ export function SmartStockModal() {
                   setQuery("");
                   inputRef.current?.focus();
                 }}
-                aria-label="Hapus kata kunci pencarian"
+                aria-label={ui.common.reset}
                 className="absolute right-2.5 inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink"
               >
                 <X className="h-3.5 w-3.5" />
@@ -284,11 +284,13 @@ export function SmartStockModal() {
                     className={cn(
                       "shrink-0 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap",
                       isSelected
-                        ? "border-cta bg-cta text-cta-fg"
+                        ? "border-accent bg-accent-soft text-accent"
                         : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink"
                     )}
                   >
-                    {sector}
+                    {sector === "Semua"
+                      ? ui.modals.allSectors
+                      : localizeSectorName(sector, locale)}
                   </button>
                 );
               })}
@@ -301,7 +303,7 @@ export function SmartStockModal() {
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-positive-border bg-positive-soft px-2.5 py-1 text-xs font-semibold text-positive transition-opacity hover:opacity-90 whitespace-nowrap"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Masukkan Top Sektor Ini</span>
+                <span>Top {MAX_STOCKS}</span>
               </button>
             )}
           </div>
@@ -312,18 +314,14 @@ export function SmartStockModal() {
             <div className="flex flex-col items-center justify-center py-10 text-center">
               <AlertTriangle className="h-6 w-6 text-negative" />
               <p className="mt-2 text-sm font-semibold text-ink">
-                Pencarian Live Gagal Terhubung
+                {ui.common.offlineTitle}
               </p>
               <p className="mt-1 max-w-sm text-xs text-ink-muted">{error}</p>
             </div>
           ) : !loading && results.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 text-center">
               <p className="text-sm font-semibold text-ink">
-                Emiten &ldquo;{query}&rdquo; tidak ditemukan di direktori BEI
-              </p>
-              <p className="mt-1 max-w-sm text-xs text-ink-muted">
-                Coba kode 4 huruf BEI seperti BBCA, BRIS, ADRO, GGRM, AMRT,
-                KLBF, TLKM, atau ASII.
+                {ui.modals.noMatches}
               </p>
             </div>
           ) : (
@@ -369,7 +367,7 @@ export function SmartStockModal() {
                         </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
-                        <span>{stock.sector}</span>
+                        <span>{localizeSectorName(stock.sector, locale)}</span>
                         {stock.subsector && (
                           <>
                             <span>•</span>
@@ -404,37 +402,36 @@ export function SmartStockModal() {
                           <button
                             type="button"
                             onClick={(e) => handleOpenSingle(e, stock)}
-                            title={`Buka analisis tunggal untuk ${stock.ticker}`}
                             className="hidden h-7 items-center gap-1 rounded-md border border-border-subtle bg-surface px-2 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink sm:inline-flex whitespace-nowrap"
                           >
                             <Target className="h-3 w-3" />
-                            <span>Tunggal</span>
+                            <span>1×</span>
                           </button>
                         )}
 
                         {isBeingSwapped ? (
                           <span className="inline-flex h-7 items-center rounded-md border border-info-border bg-info-soft px-2 text-xs font-semibold text-info whitespace-nowrap">
-                            Sedang Diganti
+                            {ui.modals.swapStockTitle}
                           </span>
                         ) : isAlreadyActive ? (
                           <span className="inline-flex h-7 items-center gap-1 rounded-md border border-positive-border bg-positive-soft px-2 text-xs font-semibold text-positive whitespace-nowrap">
                             <Check className="h-3.5 w-3.5" />
-                            <span>Aktif</span>
+                            <span>{ui.modals.alreadyAdded}</span>
                           </span>
                         ) : isSwapMode ? (
                           <span className="inline-flex h-7 items-center gap-1 rounded-md bg-cta px-2.5 text-xs font-semibold text-cta-fg whitespace-nowrap">
                             <ArrowRightLeft className="h-3 w-3" />
-                            <span>Ganti</span>
+                            <span>{ui.modals.swapStockTitle}</span>
                           </span>
                         ) : isSlotsFull ? (
                           <span className="inline-flex h-7 items-center gap-1 rounded-md bg-cta px-2.5 text-xs font-semibold text-cta-fg whitespace-nowrap">
                             <ArrowRightLeft className="h-3 w-3" />
-                            <span>Ganti {focusedTicker}</span>
+                            <span>{focusedTicker}</span>
                           </span>
                         ) : (
                           <span className="inline-flex h-7 items-center gap-1 rounded-md bg-cta px-2.5 text-xs font-semibold text-cta-fg whitespace-nowrap">
                             <Plus className="h-3.5 w-3.5" />
-                            <span>Tambah</span>
+                            <span>{ui.watchlistExtra.addBtn}</span>
                           </span>
                         )}
                       </div>
@@ -447,13 +444,13 @@ export function SmartStockModal() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-canvas px-4 py-2.5 text-xs text-ink-muted sm:px-5">
-          <span>
+          <span className="font-mono text-[11px]">
             {query.trim()
-              ? `Menampilkan ${results.length} dari ${totalMatches.toLocaleString("id-ID")} emiten cocok`
-              : `Top ${results.length} berdasar kapitalisasi pasar • Total ${totalUniverse.toLocaleString("id-ID")} emiten BEI`}
+              ? `${results.length} / ${totalMatches.toLocaleString("id-ID")}`
+              : `${results.length} / ${totalUniverse.toLocaleString("id-ID")} IDX`}
           </span>
           <span className="font-mono text-[11px] text-positive">
-            Live Database: Supabase • TV • YF • GF
+            Live: Supabase • TV • YF • GF
           </span>
         </div>
       </div>

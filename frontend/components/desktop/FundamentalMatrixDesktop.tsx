@@ -20,12 +20,13 @@ import {
   formatPercent,
   formatRupiah,
 } from "@/data/stocksCatalog";
+import { exportComparisonMatrixExcel } from "@/lib/exportUtils";
 import {
   ALL_CATEGORY_IDS,
-  buildMatrixCsv,
   evaluateLiveComparisonMatrix,
   formatIdNumber,
 } from "@/lib/fundamentalEngine";
+import { useT } from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { TripleCheckInspector } from "@/components/shared/TripleCheckInspector";
@@ -61,6 +62,7 @@ function fmtBankPct(val: number | null | undefined): string {
 }
 
 export function FundamentalMatrixDesktop() {
+  const { t, ui } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const setFocusedTicker = useStockStore((s) => s.setFocusedTicker);
@@ -104,26 +106,17 @@ export function FundamentalMatrixDesktop() {
   };
 
   const handleExportCsv = () => {
-    const csv = buildMatrixCsv(matrix);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `equilens-komparasi-${activeTickers.join("-")}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    exportComparisonMatrixExcel(matrix, activeTickers);
   };
 
   const summaryItems = [
-    { label: "Valuasi", winner: matrix.overallSummary.valuasiWinner },
+    { label: t.matrix.categories.valuasi, winner: matrix.overallSummary.valuasiWinner },
     {
-      label: "Profitabilitas",
+      label: t.matrix.categories.profitabilitas,
       winner: matrix.overallSummary.profitabilitasWinner,
     },
-    { label: "Kesehatan", winner: matrix.overallSummary.kesehatanWinner },
-    { label: "Dividen", winner: matrix.overallSummary.dividenWinner },
+    { label: t.matrix.categories.kesehatan, winner: matrix.overallSummary.kesehatanWinner },
+    { label: t.matrix.categories.dividen, winner: matrix.overallSummary.dividenWinner },
   ].filter((item) => Boolean(item.winner));
 
   if (compareLoading && !compareData) {
@@ -149,7 +142,7 @@ export function FundamentalMatrixDesktop() {
             <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-negative" />
             <div>
               <h2 className="font-display text-base font-bold text-ink">
-                Matriks Fundamental Live Tidak Tersedia (Backend Offline)
+                {ui.matrixExtra.offlineTitle}
               </h2>
               <p className="mt-1 text-xs text-ink-secondary">{compareError}</p>
             </div>
@@ -160,7 +153,7 @@ export function FundamentalMatrixDesktop() {
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cta px-3.5 text-xs font-semibold text-cta-fg transition-colors hover:bg-cta-hover"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            <span>Coba Muat Ulang Live</span>
+            <span>{ui.matrixExtra.reloadLive}</span>
           </button>
         </div>
       </section>
@@ -173,20 +166,20 @@ export function FundamentalMatrixDesktop() {
       className="hidden space-y-3 lg:block"
     >
       {/* Top Control Card */}
-      <div className="rounded-2xl border border-border-subtle bg-surface p-5">
+      <div className="luxury-panel rounded-2xl p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="font-display text-lg font-bold tracking-tight text-ink">
-                Matriks Komparasi Fundamental
+              <h2 className="font-display text-base font-bold tracking-[-0.02em] text-ink">
+                {t.matrix.title}
               </h2>
-              <span className="rounded-full border border-border-subtle bg-elevated px-2.5 py-0.5 font-mono text-xs font-medium text-ink-secondary">
-                {matrix.visibleMetrics}/{matrix.totalMetrics} Indikator Aktif
+              <span className="rounded-md border border-border-subtle bg-elevated px-2 py-0.5 font-mono text-[11px] font-medium text-ink-secondary">
+                {matrix.visibleMetrics}/{matrix.totalMetrics}
               </span>
               {matrix.isSingleStockMode && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-info-border bg-info-soft px-2.5 py-0.5 text-xs font-medium text-info">
+                <span className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-elevated px-2 py-0.5 text-[11px] font-medium text-accent">
                   <Sparkles className="h-3 w-3" />
-                  Auto Benchmark Sektor &amp; Historis
+                  {ui.matrixExtra.singleAutoBadge}
                 </span>
               )}
             </div>
@@ -203,7 +196,9 @@ export function FundamentalMatrixDesktop() {
                     )}
                     <span className="inline-flex items-center gap-1">
                       <Award className="h-3.5 w-3.5 text-positive" />
-                      <span>Unggul {item.label}:</span>
+                      <span>
+                        {t.matrix.winnerLabel} {item.label}:
+                      </span>
                       <strong className="font-mono font-bold text-positive">
                         {item.winner}
                       </strong>
@@ -211,11 +206,7 @@ export function FundamentalMatrixDesktop() {
                   </React.Fragment>
                 ))
               ) : (
-                <span>
-                  Bandingkan rasio fundamental, arus kas, dividen, dan teknikal
-                  lintas emiten secara live dari TradingView, Yahoo Finance,
-                  Google Finance &amp; Supabase.
-                </span>
+                <span>{t.matrix.subtitle}</span>
               )}
             </div>
           </div>
@@ -232,7 +223,7 @@ export function FundamentalMatrixDesktop() {
               <RefreshCw
                 className={cn("h-3.5 w-3.5", compareRefreshing && "animate-spin")}
               />
-              <span>{compareRefreshing ? "Menyinkronkan..." : "Refresh Live"}</span>
+              <span>{compareRefreshing ? "..." : t.strip.refreshLive}</span>
             </button>
 
             <button
@@ -245,12 +236,12 @@ export function FundamentalMatrixDesktop() {
               {allExpanded ? (
                 <>
                   <ChevronsDownUp className="h-3.5 w-3.5 text-ink-secondary" />
-                  <span>Lipat Semua</span>
+                  <span>{t.matrix.collapseAll}</span>
                 </>
               ) : (
                 <>
                   <ChevronsUpDown className="h-3.5 w-3.5 text-ink-secondary" />
-                  <span>Buka Semua</span>
+                  <span>{t.matrix.expandAll}</span>
                 </>
               )}
             </button>
@@ -258,19 +249,19 @@ export function FundamentalMatrixDesktop() {
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-medium text-ink transition-colors hover:bg-elevated whitespace-nowrap"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border-subtle bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:border-border-strong whitespace-nowrap"
             >
-              <Download className="h-3.5 w-3.5 text-ink-secondary" />
-              <span>CSV</span>
+              <Download className="h-3.5 w-3.5 text-positive" />
+              <span>{ui.common.exportExcel}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cta px-3 text-xs font-semibold text-cta-fg transition-colors hover:bg-cta-hover whitespace-nowrap"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-cta px-3 text-xs font-semibold text-cta-fg transition-colors hover:bg-cta-hover whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Atur Indikator</span>
+              <span>{ui.matrixExtra.customizeBtn}</span>
             </button>
           </div>
         </div>
@@ -289,10 +280,10 @@ export function FundamentalMatrixDesktop() {
             className="flex flex-col justify-center border-r border-border-subtle px-4 py-3.5"
           >
             <span className="text-xs font-bold tracking-wider text-ink uppercase">
-              Indikator &amp; Acuan
+              {ui.matrixExtra.indicatorCol}
             </span>
             <span className="mt-0.5 font-mono text-[11px] text-ink-muted">
-              Sync: {matrix.generatedAt}
+              {ui.matrixExtra.syncPrefix}: {matrix.generatedAt}
             </span>
           </div>
 
@@ -326,8 +317,8 @@ export function FundamentalMatrixDesktop() {
                       title={`Fokuskan grafik & keputusan ke ${col.ticker}`}
                     >
                       {isFocused && (
-                        <span className="rounded bg-cta px-1.5 py-0.5 text-[10px] font-semibold leading-none text-cta-fg">
-                          Fokus
+                        <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-accent">
+                          {t.strip.focusBadge}
                         </span>
                       )}
                       <span
@@ -365,7 +356,7 @@ export function FundamentalMatrixDesktop() {
                     </div>
                   ) : (
                     <span className="block text-xs font-medium text-ink-secondary">
-                      Pembanding Acuan
+                      {ui.matrixExtra.benchmarkCol}
                     </span>
                   )}
 
@@ -402,11 +393,10 @@ export function FundamentalMatrixDesktop() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-display text-sm font-bold text-ink">
-                          {group.category.title}
+                          {t.matrix.categories[group.category.id]}
                         </span>
                         <span className="font-mono text-[11px] text-ink-muted">
-                          ({group.visibleMetricCount}/{group.totalMetricCount}{" "}
-                          indikator)
+                          ({group.visibleMetricCount}/{group.totalMetricCount})
                         </span>
                       </div>
                       <p className="mt-0.5 truncate text-xs text-ink-muted">
@@ -420,7 +410,7 @@ export function FundamentalMatrixDesktop() {
                       <span className="inline-flex items-center gap-1.5 rounded-full border border-positive-border bg-positive-soft px-2.5 py-1 text-xs font-semibold text-positive">
                         <Award className="h-3.5 w-3.5 shrink-0" />
                         <span>
-                          Unggul:{" "}
+                          {t.matrix.winnerLabel}:{" "}
                           <strong className="font-mono">
                             {group.winnerLabel}
                           </strong>
@@ -446,14 +436,10 @@ export function FundamentalMatrixDesktop() {
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-xs font-semibold text-info">
                               <Building2 className="h-4 w-4 shrink-0" />
-                              <span>
-                                Ringkasan Kesehatan Khusus Perbankan (Standar
-                                OJK/BEI)
-                              </span>
+                              <span>{ui.matrixExtra.bankHealthTitle}</span>
                             </div>
                             <span className="text-[11px] text-ink-muted">
-                              Current/Quick Ratio, ICR, Altman Z, &amp; Zmijewski X
-                              otomatis N/A (Bank)
+                              {ui.matrixExtra.bankHealthSub}
                             </span>
                           </div>
 
@@ -518,8 +504,7 @@ export function FundamentalMatrixDesktop() {
                                     </div>
                                   ) : (
                                     <p className="mt-1.5 border-t border-border-subtle pt-1.5 text-[11px] text-ink-muted">
-                                      CAR/NPL/CASA menunggu impor resmi OJK/BEI
-                                      (zero fake data).
+                                      {ui.matrixExtra.bankOjkWait}
                                     </p>
                                   )}
                                 </div>
@@ -532,15 +517,13 @@ export function FundamentalMatrixDesktop() {
                     {/* Empty state when user hid all rows in this category */}
                     {group.rows.length === 0 ? (
                       <div className="flex items-center justify-between px-4 py-4 text-xs text-ink-muted">
-                        <span>
-                          Semua indikator di kategori ini sedang disembunyikan.
-                        </span>
+                        <span>{ui.matrixExtra.allHiddenMsg}</span>
                         <button
                           type="button"
                           onClick={() => setIsSettingsOpen(true)}
-                          className="font-semibold text-ink underline hover:text-info"
+                          className="font-semibold text-ink underline hover:text-accent"
                         >
-                          Atur Indikator
+                          {ui.matrixExtra.customizeBtn}
                         </button>
                       </div>
                     ) : (
@@ -671,19 +654,19 @@ export function FundamentalMatrixDesktop() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-positive" />
-            Konsensus 4-Kanal (≤ 1,5%)
+            {ui.matrixExtra.legendConsensus}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-caution" />
-            Selisih Minor / Failover
+            {ui.matrixExtra.legendMinor}
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-info" />
-            Jangkar Laporan BEI / Quant
+            {ui.matrixExtra.legendAnchor}
           </span>
           <span className="inline-flex items-center gap-1">
             <Zap className="h-3 w-3 text-info" />
-            Reaktif Harga Live
+            {ui.matrixExtra.legendReactive}
           </span>
         </div>
 
@@ -692,13 +675,13 @@ export function FundamentalMatrixDesktop() {
             <button
               type="button"
               onClick={resetMetricVisibility}
-              className="font-semibold text-ink underline hover:text-info"
+              className="font-semibold text-ink underline hover:text-accent"
             >
-              Tampilkan Semua ({matrix.totalMetrics})
+              {ui.modals.showAll} ({matrix.totalMetrics})
             </button>
           )}
           <span className="font-mono text-[11px]">
-            Klik sel mana pun untuk Audit TV • YF • GF • BEI
+            {ui.matrixExtra.clickAuditHint}
           </span>
         </div>
       </div>

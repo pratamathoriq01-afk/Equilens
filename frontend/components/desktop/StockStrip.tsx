@@ -9,17 +9,75 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import {
-  ACCOUNTING_TYPE_META,
-  formatPercent,
-  formatRupiah,
-} from "@/data/stocksCatalog";
+import { formatPercent, formatRupiah } from "@/data/stocksCatalog";
+import { localizeSectorName, useT } from "@/lib/i18n";
 import { MAX_STOCKS, useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
 import { cn } from "@/lib/utils";
 
+function MiniSparkline({
+  points,
+  ticker,
+}: {
+  points: number[];
+  ticker: string;
+}) {
+  if (!points || points.length < 2) return null;
+
+  const width = 76;
+  const height = 24;
+  const padY = 2.5;
+  const minVal = Math.min(...points);
+  const maxVal = Math.max(...points);
+  const span = maxVal - minVal || 1;
+
+  const coords = points.map((val, idx) => {
+    const x = (idx / (points.length - 1)) * width;
+    const y = padY + (1 - (val - minVal) / span) * (height - padY * 2);
+    return { x, y };
+  });
+
+  const polylinePoints = coords
+    .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
+    .join(" ");
+  const areaPath = [
+    `M ${coords[0].x.toFixed(1)} ${height}`,
+    ...coords.map((c) => `L ${c.x.toFixed(1)} ${c.y.toFixed(1)}`),
+    `L ${coords[coords.length - 1].x.toFixed(1)} ${height} Z`,
+  ].join(" ");
+
+  const isUp = points[points.length - 1] >= points[0];
+  const stroke = isUp ? "var(--positive)" : "var(--negative)";
+  const gradId = `spark-grad-${ticker}`;
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      className="h-6 w-[74px] shrink-0 overflow-visible opacity-90"
+      aria-label={`30D trend ${ticker}`}
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={stroke} stopOpacity="0.24" />
+          <stop offset="100%" stopColor={stroke} stopOpacity="0.0" />
+        </linearGradient>
+      </defs>
+      <path d={areaPath} fill={`url(#${gradId})`} />
+      <polyline
+        fill="none"
+        stroke={stroke}
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={polylinePoints}
+      />
+    </svg>
+  );
+}
+
 export function StockStrip() {
+  const { t, ui, locale } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const isSingleStockMode = useStockStore((s) => s.isSingleStockMode);
@@ -30,6 +88,7 @@ export function StockStrip() {
   const compareData = useMarketDataStore((s) => s.compareData);
   const compareLoading = useMarketDataStore((s) => s.compareLoading);
   const compareRefreshing = useMarketDataStore((s) => s.compareRefreshing);
+  const liveTicks = useMarketDataStore((s) => s.liveTicks);
   const loadCompare = useMarketDataStore((s) => s.loadCompare);
 
   const openAddStockModal = useWorkspaceStore((s) => s.openAddStockModal);
@@ -38,7 +97,10 @@ export function StockStrip() {
   const canAddMore = activeTickers.length < MAX_STOCKS;
 
   const stockMap = React.useMemo(() => {
-    const map: Record<string, (NonNullable<typeof compareData>["stocks"])[number]> = {};
+    const map: Record<
+      string,
+      NonNullable<typeof compareData>["stocks"][number]
+    > = {};
     for (const s of compareData?.stocks ?? []) {
       map[s.ticker] = s;
     }
@@ -63,81 +125,99 @@ export function StockStrip() {
           : "grid-cols-5";
 
   return (
-    <section
-      aria-label="Strip pemilih saham desktop"
-      className="hidden space-y-3 lg:block"
-    >
-      {/* Top Status & Quick Controls Bar */}
+    <section aria-label="Precision ticker dock" className="hidden space-y-2.5 lg:block">
+      {/* Quiet Top Meta Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-2.5 text-xs text-ink-muted">
           {isSingleStockMode ? (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-info-border bg-info-soft px-3 py-1 text-xs font-medium text-info">
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span>
-                Mode Analisis Tunggal (vs Rata-Rata Sektor &amp; Historis Multi-Tahun)
-              </span>
-            </div>
+            <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
+              <Sparkles className="h-3.5 w-3.5 text-accent" />
+              <span>{t.strip.singleMode}</span>
+            </span>
           ) : isCrossSector ? (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-border-subtle bg-surface px-3 py-1 text-xs font-medium text-ink-secondary">
-              <span className="h-1.5 w-1.5 rounded-full bg-info" />
-              <span>Lintas Sektor (Normalized Persentil Sektor)</span>
-            </div>
+            <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
+              <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+              <span>{t.strip.crossSector}</span>
+            </span>
           ) : (
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-positive-border bg-positive-soft px-3 py-1 text-xs font-medium text-positive">
-              <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            <span className="inline-flex items-center gap-1.5 font-medium text-ink-secondary">
+              <span className="h-1.5 w-1.5 rounded-full bg-positive" />
               <span>
-                Peer Sektor Apple-to-Apple: {focusedItem?.sector ?? "BEI"}
+                {t.strip.peerSector}:{" "}
+                {focusedItem?.sector
+                  ? localizeSectorName(focusedItem.sector, locale)
+                  : "IDX"}
               </span>
-            </div>
+            </span>
           )}
 
           {compareData?.syncedAt && (
-            <span className="font-mono text-[11px] text-ink-muted">
-              Update: {compareData.syncedAt}
-            </span>
+            <>
+              <span className="text-border-strong">•</span>
+              <span className="font-mono text-[11px] text-ink-muted">
+                {ui.common.updated} {compareData.syncedAt}
+              </span>
+            </>
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => void loadCompare(activeTickers, true)}
             disabled={compareRefreshing}
-            title="Segarkan data live dari TV, YF, GF & Supabase"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-elevated hover:text-ink disabled:opacity-60"
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-2.5 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink disabled:opacity-50"
           >
             <RefreshCw
               className={cn("h-3 w-3", compareRefreshing && "animate-spin")}
             />
-            <span>Refresh Live</span>
+            <span>{t.strip.refreshLive}</span>
           </button>
 
-          <span className="rounded-md border border-border-subtle bg-surface px-2.5 py-1 font-mono text-xs font-medium text-ink-secondary whitespace-nowrap">
-            {activeTickers.length}/{MAX_STOCKS} Saham
+          <span className="rounded-lg border border-border-subtle bg-surface/60 px-2 py-1 font-mono text-[11px] text-ink-muted">
+            {activeTickers.length}/{MAX_STOCKS} {t.strip.stocksCount}
           </span>
 
           {!isSingleStockMode && (
             <button
               type="button"
               onClick={resetComparison}
-              title={`Tutup pembanding lain dan sisakan ${focusedTicker} saja`}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border-subtle bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:bg-elevated hover:text-ink"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 text-[11px] font-medium text-ink-muted transition-colors hover:border-border-strong hover:text-ink"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>Reset</span>
+              <span>{t.strip.reset}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Stock Selector Cards Row (1-5 live stocks + Add Slot) */}
+      {/* Sleek Precision Ticker Tiles */}
       <div className={cn("grid gap-3", gridColsClass)}>
         {activeTickers.map((ticker) => {
           const stock = stockMap[ticker];
+          const liveTick = liveTicks[ticker];
+          const snap = compareData?.liveSnapshots?.[ticker];
           const isFocused = ticker === focusedTicker;
-          const isPositive = (stock?.changePercent ?? 0) >= 0;
-          const acctType = stock?.accountingType ?? "general";
-          const acctMeta = ACCOUNTING_TYPE_META[acctType];
+          const displayPrice =
+            liveTick && liveTick.price > 0 ? liveTick.price : stock?.price;
+          const displayChangePct =
+            liveTick && Number.isFinite(liveTick.changePercent)
+              ? liveTick.changePercent
+              : (stock?.changePercent ?? 0);
+          const isPositive = displayChangePct >= 0;
+          const scoreTone =
+            (stock?.quantScore ?? 0) >= 74
+              ? "text-positive"
+              : (stock?.quantScore ?? 0) >= 60
+                ? "text-caution"
+                : "text-negative";
+
+          const tickFlashClass =
+            liveTick?.direction === "up"
+              ? "animate-tick-up"
+              : liveTick?.direction === "down"
+                ? "animate-tick-down"
+                : "";
 
           return (
             <div
@@ -153,13 +233,22 @@ export function StockStrip() {
                 }
               }}
               className={cn(
-                "group relative flex min-w-0 cursor-pointer flex-col justify-between rounded-xl border p-3.5 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
+                "luxury-panel group relative flex min-w-0 cursor-pointer flex-col justify-between rounded-xl px-3.5 py-3 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink",
                 isFocused
-                  ? "border-ink bg-surface shadow-sm ring-1 ring-ink/15 dark:border-positive/70 dark:ring-positive/25"
-                  : "border-border-subtle bg-surface hover:border-border-strong hover:shadow-xs"
+                  ? "enterprise-card-glow border-accent/60"
+                  : "hover:border-border-strong"
               )}
             >
-              <div className="flex items-start justify-between gap-1.5">
+              {/* Subtle top gold indicator bar for focused stock */}
+              {isFocused && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 right-4 left-4 h-[2px] rounded-b-full bg-accent"
+                />
+              )}
+
+              {/* Row 1: Ticker + Name + Quant Score + Hover Actions */}
+              <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <button
@@ -168,28 +257,29 @@ export function StockStrip() {
                         e.stopPropagation();
                         openSwapStockModal(ticker);
                       }}
-                      title={`Tukar ${ticker} dengan saham BEI lain`}
-                      className={cn(
-                        "inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 -ml-1 font-mono text-sm font-semibold tracking-tight transition-colors whitespace-nowrap hover:bg-elevated",
-                        isFocused ? "text-ink dark:text-positive" : "text-ink"
-                      )}
+                      className="-ml-1 inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-mono text-sm font-bold tracking-tight text-ink transition-colors hover:bg-elevated"
                     >
                       <span>{ticker}</span>
-                      <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
+                      <ChevronDown className="h-3 w-3 text-ink-muted" />
                     </button>
 
-                    {isFocused && (
-                      <span className="rounded bg-cta px-1.5 py-0.5 text-[11px] font-semibold leading-none text-cta-fg whitespace-nowrap">
-                        Fokus
+                    {stock && (
+                      <span
+                        className={cn(
+                          "rounded-md bg-elevated/90 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums",
+                          scoreTone
+                        )}
+                      >
+                        {stock.quantScore}
                       </span>
                     )}
                   </div>
 
                   <p
-                    className="mt-1 truncate text-xs text-ink-muted"
+                    className="mt-0.5 truncate text-[11px] text-ink-muted"
                     title={stock?.name ?? ticker}
                   >
-                    {stock?.name ?? (compareLoading ? "Memuat data live..." : ticker)}
+                    {stock?.name ?? (compareLoading ? ui.common.loading : ticker)}
                   </p>
                 </div>
 
@@ -200,11 +290,10 @@ export function StockStrip() {
                       e.stopPropagation();
                       openSwapStockModal(ticker);
                     }}
-                    title={`Ganti saham ${ticker}`}
-                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-border-subtle bg-elevated px-2 text-xs font-medium text-ink transition-colors hover:border-border-strong hover:bg-surface whitespace-nowrap"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
+                    title={ui.modals.swapStockTitle}
                   >
                     <RefreshCw className="h-3 w-3" />
-                    <span>Ganti</span>
                   </button>
                 ) : (
                   <button
@@ -213,58 +302,42 @@ export function StockStrip() {
                       e.stopPropagation();
                       removeStock(ticker);
                     }}
-                    title="Hapus dari komparasi"
-                    aria-label={`Hapus ${ticker} dari komparasi`}
-                    className="inline-flex h-7 w-7 min-h-7 min-w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-negative-soft hover:text-negative focus-visible:outline-2 focus-visible:outline-ink"
+                    aria-label={ui.common.delete}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-muted opacity-40 transition-all group-hover:opacity-100 hover:bg-negative-soft hover:text-negative"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
 
-              <div className="mt-2 flex items-center gap-1.5">
-                <span className="truncate rounded bg-elevated px-1.5 py-0.5 text-[11px] font-medium text-ink-secondary">
-                  {stock?.sector ?? "BEI"}
-                </span>
-                <span className="shrink-0 font-mono text-[11px] text-ink-muted">
-                  • {acctMeta.shortLabel}
-                </span>
-              </div>
-
-              <div className="mt-3 flex items-end justify-between gap-2 border-t border-border-subtle pt-2.5">
+              {/* Row 2: Live Price + % Delta + Inline Sparkline */}
+              <div className="mt-3 flex items-end justify-between gap-2">
                 <div className="min-w-0">
-                  {stock ? (
-                    <div className="flex flex-wrap items-baseline gap-1.5">
-                      <span className="font-sans text-base font-bold tracking-tight text-ink tabular-nums whitespace-nowrap">
-                        {formatRupiah(stock.price)}
-                      </span>
-                      <span
+                  {displayPrice !== undefined ? (
+                    <div
+                      key={`${ticker}-${liveTick?.tickSeq ?? 0}`}
+                      className={cn("rounded px-0.5 -mx-0.5", tickFlashClass)}
+                    >
+                      <div className="font-sans text-[15px] font-bold tracking-tight text-ink tabular-nums whitespace-nowrap">
+                        {formatRupiah(displayPrice)}
+                      </div>
+                      <div
                         className={cn(
-                          "rounded border px-1.5 py-0.5 text-[11px] font-semibold tabular-nums whitespace-nowrap",
-                          isPositive
-                            ? "border-positive-border bg-positive-soft text-positive"
-                            : "border-negative-border bg-negative-soft text-negative"
+                          "font-mono text-[11px] font-semibold tabular-nums",
+                          isPositive ? "text-positive" : "text-negative"
                         )}
                       >
-                        {formatPercent(stock.changePercent)}
-                      </span>
+                        {formatPercent(displayChangePct)}
+                      </div>
                     </div>
                   ) : (
-                    <div className="h-6 w-28 animate-pulse rounded bg-elevated" />
+                    <div className="h-8 w-24 animate-pulse rounded bg-elevated" />
                   )}
                 </div>
 
-                <div className="shrink-0 text-right">
-                  <span className="block text-[11px] leading-none text-ink-muted">
-                    Skor
-                  </span>
-                  <span className="mt-0.5 inline-block font-sans text-sm font-bold text-ink tabular-nums">
-                    {stock ? stock.quantScore : "—"}
-                    <span className="text-xs font-normal text-ink-muted">
-                      /100
-                    </span>
-                  </span>
-                </div>
+                {snap?.sparkline30d && snap.sparkline30d.length >= 2 && (
+                  <MiniSparkline points={snap.sparkline30d} ticker={ticker} />
+                )}
               </div>
             </div>
           );
@@ -274,16 +347,16 @@ export function StockStrip() {
           <button
             type="button"
             onClick={openAddStockModal}
-            className="flex min-h-[132px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-border-strong bg-surface/60 p-3.5 text-center transition-colors hover:border-ink hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+            className="flex min-h-[104px] flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border-strong bg-surface/35 px-3 py-3 text-center transition-all hover:border-accent/70 hover:bg-surface/80"
           >
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-elevated text-ink-secondary">
-              <Plus className="h-4 w-4" />
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border-subtle bg-elevated text-ink-secondary">
+              <Plus className="h-3.5 w-3.5" />
             </span>
-            <span className="text-sm font-semibold text-ink">
-              + Tambah Saham
+            <span className="text-xs font-semibold text-ink">
+              {t.strip.addStock}
             </span>
-            <span className="font-mono text-xs text-ink-muted">
-              840+ Emiten BEI • ⌘K
+            <span className="font-mono text-[10px] text-ink-muted">
+              841+ IDX • ⌘K
             </span>
           </button>
         )}

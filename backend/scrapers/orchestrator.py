@@ -25,6 +25,7 @@ from quant_engine.analyzer import (
 )
 from quant_engine.utils import (
     compute_spread_pct,
+    get_idx_market_session,
     is_price_within_ara_arb,
     now_wib,
     now_wib_display,
@@ -293,40 +294,93 @@ async def orchestrate_comparison(
     if not clean_tickers:
         clean_tickers = ["BBCA", "ADRO", "ICBP"]
 
-    cache_key = f"compare_v2:{','.join(clean_tickers)}"
+    cache_key = f"compare_v3:{','.join(clean_tickers)}"
     if not force_refresh:
         cached = db_manager.live_cache.get(cache_key)
         if cached is not None:
             return cached, [], [], [], []
 
-    master_map, fund_map, cache_map = await asyncio.gather(
-        db_manager.fetch_master_by_tickers(clean_tickers),
-        db_manager.fetch_fundamentals_by_tickers(clean_tickers),
-        db_manager.fetch_live_cache_by_tickers(clean_tickers),
-    )
+    # Per-ticker cache hit check so changing focus or adding/removing 1 stock never re-scrapes peers!
+    cached_bundles: dict[str, dict[str, Any]] = {}
+    to_fetch: list[str] = []
+    for t in clean_tickers:
+        hit = None if force_refresh else db_manager.ticker_cache.get(f"ticker_pkg:{t}")
+        if hit is not None:
+            cached_bundles[t] = hit
+        else:
+            to_fetch.append(t)
 
-    async def _safe_tv_batch() -> dict[str, dict[str, Any]]:
-        try:
-            return await fetch_batch_tv_quotes(clean_tickers)
-        except Exception:
-            return {}
-
-    tv_task = asyncio.create_task(_safe_tv_batch())
-    yf_tasks = {
-        t: asyncio.create_task(fetch_yf_quote_and_fundamentals(t))
-        for t in clean_tickers
-    }
-    gf_tasks = {
-        t: asyncio.create_task(fetch_google_finance_quote(t))
-        for t in clean_tickers
-    }
-
-    tv_map = await tv_task
+    master_map: dict[str, dict[str, Any]] = {}
+    fund_map: dict[str, dict[str, Any]] = {}
+    cache_map: dict[str, dict[str, Any]] = {}
+    tv_map: dict[str, dict[str, Any]] = {}
     yf_map: dict[str, dict[str, Any] | None] = {}
     gf_map: dict[str, dict[str, Any] | None] = {}
-    for t in clean_tickers:
-        yf_map[t] = await yf_tasks[t]
-        gf_map[t] = await gf_tasks[t]
+
+    if to_fetch:
+        master_map, fund_map, cache_map = await asyncio.gather(
+            db_manager.fetch_master_by_tickers(to_fetch),
+            db_manager.fetch_fundamentals_by_tickers(to_fetch),
+            db_manager.fetch_live_cache_by_tickers(to_fetch),
+        )
+
+        async def _safe_tv_batch() -> dict[str, dict[str, Any]]:
+            try:
+                return await fetch_batch_tv_quotes(to_fetch)
+            except Exception:
+                return {}
+
+        async def _bg_gf_fetch(sym: str) -> dict[str, Any] | None:
+            try:
+                res = await fetch_google_finance_quote(sym)
+                if res is not None:
+                    db_manager.gf_cache.set(f"gf:{sym}", res, ttl=90.0)
+                return res
+            except Exception:
+                return None
+
+        tv_task = asyncio.create_task(_safe_tv_batch())
+        yf_tasks = {
+            t: asyncio.create_task(
+                fetch_yf_quote_and_fundamentals(
+                    t, include_statements=(fund_map.get(t) is None)
+                )
+            )
+            for t in to_fetch
+        }
+
+        # Reuse warm GF cache (~90s TTL) or launch background GF validation (never block 5.7s when TV+YF already agree!)
+        gf_tasks: dict[str, asyncio.Task[dict[str, Any] | None]] = {}
+        for t in to_fetch:
+            gf_hit = None if force_refresh else db_manager.gf_cache.get(f"gf:{t}")
+            if gf_hit is not None:
+                gf_map[t] = gf_hit
+            else:
+                gf_tasks[t] = asyncio.create_task(_bg_gf_fetch(t))
+
+        tv_map = await tv_task
+        for t in to_fetch:
+            yf_map[t] = await yf_tasks[t]
+
+        # Smart Fast-Path: only await GF if TV or YF is missing OR spread > 1.5%
+        for t, gtask in gf_tasks.items():
+            tv_px = safe_float((tv_map.get(t) or {}).get("live_price"))
+            yf_px = safe_float((yf_map.get(t) or {}).get("live_price"))
+            both_present = tv_px is not None and yf_px is not None
+            fast_agree = both_present and compute_spread_pct([tv_px, yf_px]) <= 1.5
+            if gtask.done():
+                gf_map[t] = gtask.result()
+            elif fast_agree:
+                # Tiny grace window (120ms); otherwise let GF warm gf_cache in background without stalling UI!
+                try:
+                    gf_map[t] = await asyncio.wait_for(asyncio.shield(gtask), timeout=0.12)
+                except asyncio.TimeoutError:
+                    gf_map[t] = db_manager.gf_cache.get(f"gf:{t}")
+            else:
+                try:
+                    gf_map[t] = await asyncio.wait_for(gtask, timeout=3.5)
+                except asyncio.TimeoutError:
+                    gf_map[t] = db_manager.gf_cache.get(f"gf:{t}")
 
     master_upserts: list[dict[str, Any]] = []
     fund_upserts: list[dict[str, Any]] = []
@@ -344,6 +398,21 @@ async def orchestrate_comparison(
     all_warnings: dict[str, list[str]] = {}
 
     for ticker in clean_tickers:
+        if ticker in cached_bundles:
+            cb = cached_bundles[ticker]
+            pkg = cb["pkg"]
+            stock_items.append(pkg["stockItem"])
+            quarterly_anchors[ticker] = pkg["quarterlyAnchor"]
+            live_snapshots[ticker] = pkg["liveTechnicalSnapshot"]
+            decision_profiles[ticker] = pkg["decisionProfile"]
+            metrics_by_ticker[ticker] = pkg["metrics"]
+            audits_by_ticker[ticker] = pkg["audits"]
+            sector_benchmarks[ticker] = cb["sectorBenchmark"]
+            hist_5y_benchmarks[ticker] = cb["hist5YBenchmark"]
+            if cb.get("warnings"):
+                all_warnings[ticker] = cb["warnings"]
+            continue
+
         tv = tv_map.get(ticker) or {}
         yf = yf_map.get(ticker) or {}
         gf = gf_map.get(ticker) or {}
@@ -502,17 +571,18 @@ async def orchestrate_comparison(
             or safe_float(cached_live.get("market_cap")),
             "high_52w": safe_float(tv.get("high_52w")) or safe_float(yf.get("high_52w")),
             "low_52w": safe_float(tv.get("low_52w")) or safe_float(yf.get("low_52w")),
-            "ma20": safe_float(tv.get("ma20")) or safe_float(cached_live.get("ma20")) or live_price,
-            "ma200": safe_float(tv.get("ma200")) or safe_float(cached_live.get("ma200")) or live_price,
-            "rsi14": safe_float(tv.get("rsi14")) or safe_float(cached_live.get("rsi14")) or 50.0,
-            "atr_pct": safe_float(tv.get("atr_pct")) or safe_float(cached_live.get("atr_pct")) or 1.8,
-            "max_drawdown_1y": safe_float(cached_live.get("max_drawdown_1y")),
+            "ma20": safe_float(tv.get("ma20")) or safe_float(yf.get("ma20")) or safe_float(cached_live.get("ma20")) or live_price,
+            "ma200": safe_float(tv.get("ma200")) or safe_float(yf.get("ma200")) or safe_float(cached_live.get("ma200")) or live_price,
+            "rsi14": safe_float(tv.get("rsi14")) or safe_float(yf.get("rsi14")) or safe_float(cached_live.get("rsi14")) or 50.0,
+            "atr_pct": safe_float(tv.get("atr_pct")) or safe_float(yf.get("atr_pct")) or safe_float(cached_live.get("atr_pct")) or 1.8,
+            "max_drawdown_1y": safe_float(yf.get("max_drawdown_1y")) if yf.get("max_drawdown_1y") is not None else safe_float(cached_live.get("max_drawdown_1y")),
             "support1": safe_float(tv.get("support1")) or safe_float(cached_live.get("support1")),
             "resistance1": safe_float(tv.get("resistance1")) or safe_float(cached_live.get("resistance1")),
             "per_ttm": safe_float(tv.get("per_ttm")) or safe_float(yf.get("per_ttm")),
             "pbv_current": safe_float(tv.get("pbv_current")) or safe_float(yf.get("pbv_current")),
             "ev_ebitda": None if is_bank else (safe_float(tv.get("ev_ebitda")) or safe_float(yf.get("ev_ebitda"))),
             "div_yield": safe_float(tv.get("div_yield")) or safe_float(yf.get("div_yield")),
+            "sparkline30d": yf.get("sparkline30d") or [],
         }
 
         bei_per = safe_divide(live_price, anchor.get("eps_ttm"))
@@ -555,11 +625,11 @@ async def orchestrate_comparison(
             ),
             "der": _build_metric_audit(
                 "der",
-                tv.get("der"),
+                None if is_bank else tv.get("der"),
                 yf.get("der"),
                 None,
                 anchor.get("der"),
-                anchor.get("der") if anchor.get("der") is not None else safe_float(tv.get("der")),
+                anchor.get("der") if anchor.get("der") is not None else (None if is_bank else safe_float(tv.get("der"))),
                 is_failover,
             ),
             "div_yield": _build_metric_audit(
@@ -589,14 +659,26 @@ async def orchestrate_comparison(
         decision_profiles[ticker] = pkg["decisionProfile"]
         metrics_by_ticker[ticker] = pkg["metrics"]
         audits_by_ticker[ticker] = pkg["audits"]
-        sector_benchmarks[ticker] = _build_sector_benchmark_payload(
-            sector_idx, accounting_type, anchor
-        )
-        hist_5y_benchmarks[ticker] = _build_hist_5y_benchmark_payload(
+        sec_b = _build_sector_benchmark_payload(sector_idx, accounting_type, anchor)
+        hist_b = _build_hist_5y_benchmark_payload(
             ticker, accounting_type, anchor, yf_hist_multi
         )
+        sector_benchmarks[ticker] = sec_b
+        hist_5y_benchmarks[ticker] = hist_b
         if warnings:
             all_warnings[ticker] = warnings
+
+        # Cache per-ticker bundle (25s TTL) so chart/focus switches are instantaneous!
+        db_manager.ticker_cache.set(
+            f"ticker_pkg:{ticker}",
+            {
+                "pkg": pkg,
+                "sectorBenchmark": sec_b,
+                "hist5YBenchmark": hist_b,
+                "warnings": warnings,
+            },
+            ttl=25.0,
+        )
 
         live_upserts.append(
             {
@@ -656,12 +738,13 @@ async def orchestrate_comparison(
             "historical5YBenchmarksByTicker": hist_5y_benchmarks,
             "dataWarnings": all_warnings,
             "sourceHealth": circuit_breaker.get_all_status(),
+            "marketSession": get_idx_market_session(),
             "syncedAt": now_wib_display(),
         }
     )
 
     if stock_items:
-        db_manager.live_cache.set(cache_key, response_payload, ttl=15.0)
+        db_manager.live_cache.set(cache_key, response_payload, ttl=20.0)
 
     return response_payload, master_upserts, fund_upserts, live_upserts, audit_upserts
 
@@ -701,6 +784,7 @@ def _stitch_live_candle(
     """
     Guarantee `bars[-1].close === live_price` exact to the Rupiah by stitching
     the latest TradingView / Google Finance OHLC candle onto Yahoo Finance history.
+    Supports both daily ("YYYY-MM-DD") and intraday (Unix timestamp) series cleanly.
     """
     if not live_row or not series.get("bars"):
         return series
@@ -709,19 +793,37 @@ def _stitch_live_candle(
     if live_close is None or live_close <= 0:
         return series
 
+    is_intraday = bool(series.get("isIntraday"))
     bars_all = list(series.get("barsAll") or series.get("bars") or [])
     if not bars_all:
+        return series
+
+    if is_intraday:
+        # Update only the latest intraday candle's close/high/low if market is live or price moved slightly
+        last_bar = dict(bars_all[-1])
+        if abs(live_close - float(last_bar["close"])) >= 0.01:
+            last_bar["close"] = round(live_close, 2)
+            last_bar["high"] = round(max(float(last_bar["high"]), live_close), 2)
+            last_bar["low"] = round(min(float(last_bar["low"]), live_close), 2)
+            bars_all[-1] = last_bar
+            return build_ohlcv_bundle_from_bars(
+                ticker=series["ticker"],
+                bars_all=bars_all,
+                timeframe=timeframe,
+                source="YAHOO_FINANCE+TRADINGVIEW_LIVE",
+                is_intraday=True,
+            )
         return series
 
     target_date = _latest_idx_trading_date_str()
     last_bar = bars_all[-1]
     prev_close = safe_float(live_row.get("prev_close")) or float(last_bar["close"])
 
-    needs_append = last_bar["time"] < target_date and (
+    needs_append = str(last_bar["time"]) < target_date and (
         abs(live_close - float(last_bar["close"])) >= 0.01
         or safe_float(live_row.get("open")) is not None
     )
-    needs_update = last_bar["time"] == target_date and abs(
+    needs_update = str(last_bar["time"]) == target_date and abs(
         live_close - float(last_bar["close"])
     ) >= 0.01
 
@@ -754,6 +856,7 @@ def _stitch_live_candle(
         bars_all=bars_all,
         timeframe=timeframe,
         source="YAHOO_FINANCE+TRADINGVIEW_LIVE",
+        is_intraday=False,
     )
 
 
@@ -763,13 +866,14 @@ async def orchestrate_chart_bundle(
     compare_tickers: list[str] | None = None,
 ) -> dict[str, Any]:
     """
-    Fetch real OHLCV history (`auto_adjust=False`) + stitched live candle + MA20/MA200/RSI14
-    + live `priceZones` + rebased % comparison series (auto vs IHSG `^JKSE` in single-stock mode).
+    Fetch real OHLCV history (daily `1M/3M/1Y/5Y` & intraday `1D/5D`) + stitched live candle
+    + MA20/MA200/RSI14 + cached live `priceZones` + rebased % comparison series.
     """
     code = ticker.strip().upper()
     tf = timeframe.strip().upper()
-    if tf not in {"1M", "3M", "1Y", "5Y"}:
+    if tf not in {"1D", "5D", "1M", "3M", "1Y", "5Y"}:
         tf = "1Y"
+    is_intraday = tf in {"1D", "5D"}
 
     peers: list[str] = []
     for raw in compare_tickers or []:
@@ -781,19 +885,21 @@ async def orchestrate_chart_bundle(
 
     include_ihsg = len(peers) == 0
     series_targets = [code] + peers + (["IHSG"] if include_ihsg else [])
-    cache_key = f"chart_v3:{code}:{tf}:{','.join(series_targets)}"
+    cache_key = f"chart_v4:{code}:{tf}:{','.join(series_targets)}"
     cached = db_manager.chart_cache.get(cache_key)
     if cached is not None:
         return cached
 
     async def _get_series(sym: str) -> dict[str, Any] | None:
-        per_sym_key = f"ohlcv_v3:{sym}:{tf}"
+        per_sym_key = f"ohlcv_v4:{sym}:{tf}"
         hit = db_manager.chart_cache.get(per_sym_key)
         if hit is not None:
             return hit
         fetched = await fetch_yf_ohlcv_history(sym, tf)
         if fetched is not None:
-            db_manager.chart_cache.set(per_sym_key, fetched, ttl=900.0)
+            db_manager.chart_cache.set(
+                per_sym_key, fetched, ttl=30.0 if is_intraday else 900.0
+            )
         return fetched
 
     async def _safe_tv_ohlc() -> dict[str, dict[str, Any]]:
@@ -805,35 +911,38 @@ async def orchestrate_chart_bundle(
         except Exception:
             return {}
 
-    async def _safe_ihsg_live() -> dict[str, Any] | None:
-        if not include_ihsg:
-            return None
-        try:
-            return await fetch_google_finance_quote("IHSG")
-        except Exception:
-            return None
+    # Read cached per-ticker package first so chart loads don't trigger redundant full scrapes!
+    cached_ticker_pkg = db_manager.ticker_cache.get(f"ticker_pkg:{code}")
 
-    series_results, compare_tuple, tv_live_map, ihsg_live = await asyncio.gather(
+    async def _get_price_zones_and_snap() -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        if cached_ticker_pkg is not None:
+            pkg = cached_ticker_pkg["pkg"]
+            return (
+                (pkg.get("decisionProfile") or {}).get("priceZones"),
+                pkg.get("liveTechnicalSnapshot") or {},
+            )
+        comp_payload = (await orchestrate_comparison([code], force_refresh=False))[0]
+        decision = (comp_payload.get("decisionProfiles") or {}).get(code)
+        pz = decision.get("priceZones") if isinstance(decision, dict) else None
+        sn = (comp_payload.get("liveSnapshots") or {}).get(code) or {}
+        return pz, sn
+
+    series_results, (price_zones, snap), tv_live_map = await asyncio.gather(
         asyncio.gather(*[_get_series(sym) for sym in series_targets]),
-        orchestrate_comparison([code], force_refresh=False),
+        _get_price_zones_and_snap(),
         _safe_tv_ohlc(),
-        _safe_ihsg_live(),
     )
 
     series_map: dict[str, dict[str, Any]] = {}
     for sym, res in zip(series_targets, series_results):
         if res is not None:
-            live_row = ihsg_live if sym == "IHSG" else tv_live_map.get(sym)
+            live_row = None if sym == "IHSG" else tv_live_map.get(sym)
             series_map[sym] = _stitch_live_candle(res, live_row, tf)
 
     primary_series = series_map.get(code)
-    comp_payload = compare_tuple[0]
-    decision = (comp_payload.get("decisionProfiles") or {}).get(code)
-    price_zones = decision.get("priceZones") if isinstance(decision, dict) else None
 
     warnings: list[str] = []
     if primary_series is None:
-        snap = (comp_payload.get("liveSnapshots") or {}).get(code) or {}
         px = safe_float(snap.get("livePrice"))
         if px is None:
             raise ValueError(f"Data grafik dan harga terkini untuk {code} tidak tersedia.")
@@ -844,6 +953,7 @@ async def orchestrate_chart_bundle(
         primary_series = {
             "ticker": code,
             "timeframe": tf,
+            "isIntraday": False,
             "bars": [
                 {
                     "time": today_str,
@@ -889,6 +999,7 @@ async def orchestrate_chart_bundle(
         {
             "ticker": code,
             "timeframe": tf,
+            "isIntraday": bool(primary_series.get("isIntraday", is_intraday)),
             "bars": primary_series["bars"],
             "ma20": primary_series["ma20"],
             "ma200": primary_series["ma200"],
@@ -902,6 +1013,7 @@ async def orchestrate_chart_bundle(
             "priceZones": price_zones,
             "compareSeries": compare_series,
             "includesIhsgBenchmark": include_ihsg,
+            "marketSession": get_idx_market_session(),
             "source": primary_series.get("source", "YAHOO_FINANCE"),
             "dataWarnings": warnings,
             "syncedAt": now_wib_display(),
@@ -909,5 +1021,7 @@ async def orchestrate_chart_bundle(
     )
 
     if primary_series.get("source") != "FALLBACK_SNAPSHOT":
-        db_manager.chart_cache.set(cache_key, payload, ttl=900.0)
+        db_manager.chart_cache.set(
+            cache_key, payload, ttl=25.0 if is_intraday else 900.0
+        )
     return payload

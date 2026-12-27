@@ -22,6 +22,7 @@ import {
   evaluateLiveComparisonMatrix,
   formatIdNumber,
 } from "@/lib/fundamentalEngine";
+import { useT } from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { TripleCheckInspector } from "@/components/shared/TripleCheckInspector";
@@ -47,6 +48,7 @@ function fmtBankPct(val: number | null | undefined): string {
 }
 
 export function FundamentalMatrixMobile() {
+  const { t, ui } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const expandedCategories = useStockStore((s) => s.expandedCategories);
   const toggleCategory = useStockStore((s) => s.toggleCategory);
@@ -150,7 +152,7 @@ export function FundamentalMatrixMobile() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-negative" />
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold text-ink">
-              Backend Live Tidak Terjangkau
+              {ui.common.offlineTitle}
             </p>
             <p className="mt-1 text-[11px] text-ink-secondary">{compareError}</p>
             <button
@@ -159,7 +161,7 @@ export function FundamentalMatrixMobile() {
               className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-lg bg-cta px-3 text-xs font-semibold text-cta-fg"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              <span>Coba Lagi</span>
+              <span>{ui.common.retry}</span>
             </button>
           </div>
         </div>
@@ -177,24 +179,21 @@ export function FundamentalMatrixMobile() {
   );
 
   const primaryWinnerText = matrix.overallSummary.valuasiWinner
-    ? `Valuasi: ${matrix.overallSummary.valuasiWinner}`
+    ? `${t.matrix.categories.valuasi}: ${matrix.overallSummary.valuasiWinner}`
     : matrix.overallSummary.profitabilitasWinner
-      ? `Profitabilitas: ${matrix.overallSummary.profitabilitasWinner}`
-      : "Komparasi 6 Kategori";
+      ? `${t.matrix.categories.profitabilitas}: ${matrix.overallSummary.profitabilitasWinner}`
+      : t.matrix.title;
 
   const secondaryWinnerText = matrix.overallSummary.profitabilitasWinner
-    ? `Profitabilitas: ${matrix.overallSummary.profitabilitasWinner}`
+    ? `${t.matrix.categories.profitabilitas}: ${matrix.overallSummary.profitabilitasWinner}`
     : matrix.overallSummary.dividenWinner
-      ? `Dividen: ${matrix.overallSummary.dividenWinner}`
+      ? `${t.matrix.categories.dividen}: ${matrix.overallSummary.dividenWinner}`
       : null;
 
   return (
-    <section
-      aria-label="Matriks komparasi fundamental mobile"
-      className="space-y-3 lg:hidden"
-    >
+    <section aria-label={t.matrix.title} className="space-y-3 lg:hidden">
       {/* Compact Winner Banner + Action Strip */}
-      <div className="rounded-xl border border-border-subtle bg-surface p-3">
+      <div className="luxury-panel rounded-xl p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5 text-xs">
             <Award className="h-4 w-4 shrink-0 text-positive" />
@@ -222,7 +221,7 @@ export function FundamentalMatrixMobile() {
             <RefreshCw
               className={cn("h-3.5 w-3.5", compareRefreshing && "animate-spin")}
             />
-            <span>{compareRefreshing ? "Sync..." : "Refresh Live"}</span>
+            <span>{compareRefreshing ? "Sync..." : t.strip.refreshLive}</span>
           </button>
 
           <div className="flex items-center gap-1.5">
@@ -236,12 +235,12 @@ export function FundamentalMatrixMobile() {
               {allExpanded ? (
                 <>
                   <ChevronsDownUp className="h-3.5 w-3.5 text-ink-secondary" />
-                  <span>Lipat</span>
+                  <span>{t.matrix.collapseAll}</span>
                 </>
               ) : (
                 <>
                   <ChevronsUpDown className="h-3.5 w-3.5 text-ink-secondary" />
-                  <span>Buka</span>
+                  <span>{t.matrix.expandAll}</span>
                 </>
               )}
             </button>
@@ -249,11 +248,11 @@ export function FundamentalMatrixMobile() {
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
-              aria-label="Atur indikator matriks"
+              aria-label={ui.matrixExtra.customizeBtn}
               className="inline-flex h-8 items-center gap-1 rounded-lg bg-cta px-2.5 text-xs font-semibold text-cta-fg"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Indikator</span>
+              <span>{t.matrix.customize}</span>
             </button>
           </div>
         </div>
@@ -279,7 +278,7 @@ export function FundamentalMatrixMobile() {
                   onClick={() => setIsPinPickerOpen((prev) => !prev)}
                   className="rounded border border-border-subtle bg-elevated px-1.5 py-0.5 text-[10px] font-semibold text-ink-secondary hover:text-ink"
                 >
-                  Tukar Pin
+                  Pin
                 </button>
               )}
             </div>
@@ -304,7 +303,7 @@ export function FundamentalMatrixMobile() {
               </div>
             )}
             <p className="mt-0.5 truncate text-[10px] text-ink-muted">
-              Terkunci • {leftCol.subLabel}
+              Pin • {leftCol.subLabel}
             </p>
           </div>
 

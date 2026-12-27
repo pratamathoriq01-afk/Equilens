@@ -1,14 +1,21 @@
 import { create } from "zustand";
 import {
   fetchCompareApi,
+  fetchMarketPulseApi,
   fetchPresetsApi,
+  fetchScreenerApi,
   fetchSourcesHealthApi,
 } from "@/lib/apiClient";
 import type {
   CompareApiResponse,
   JournalEntry,
+  MarketPulseApiResponse,
+  MarketSessionInfo,
+  ScreenerApiResponse,
   SourcesHealthApiResponse,
   StockPresetApiItem,
+  StreamQuoteTick,
+  StreamTickEnvelope,
 } from "@/types/fundamental";
 
 const WATCHLIST_STORAGE_KEY = "equilens_watchlist_v1";
@@ -25,8 +32,18 @@ interface MarketDataState {
 
   sourcesHealth: SourcesHealthApiResponse | null;
   backendOnline: boolean | null;
+  marketPulse: MarketPulseApiResponse | null;
+  marketSession: MarketSessionInfo | null;
+
+  // Real-time SSE quote overrides + direction flash state
+  liveTicks: Record<string, StreamQuoteTick>;
+  streamConnected: boolean;
+  lastStreamAt: string | null;
 
   presets: StockPresetApiItem[];
+  screenerSnapshot: ScreenerApiResponse | null;
+  screenerLoading: boolean;
+  screenerError: string | null;
 
   // Local user-persisted Watchlist & Decision Journal
   watchlistTickers: string[];
@@ -36,6 +53,10 @@ interface MarketDataState {
   loadCompare: (tickers: string[], forceRefresh?: boolean) => Promise<void>;
   loadSourcesHealth: () => Promise<void>;
   loadPresets: () => Promise<void>;
+  loadMarketPulse: () => Promise<void>;
+  loadScreenerSnapshot: (force?: boolean) => Promise<void>;
+  applyStreamEnvelope: (envelope: StreamTickEnvelope) => void;
+  setStreamConnected: (connected: boolean) => void;
 
   hydrateUserLists: () => void;
   addToWatchlist: (ticker: string) => void;
@@ -61,7 +82,17 @@ export const useMarketDataStore = create<MarketDataState>((set, get) => ({
 
   sourcesHealth: null,
   backendOnline: null,
+  marketPulse: null,
+  marketSession: null,
+
+  liveTicks: {},
+  streamConnected: false,
+  lastStreamAt: null,
+
   presets: [],
+  screenerSnapshot: null,
+  screenerLoading: false,
+  screenerError: null,
 
   watchlistTickers: DEFAULT_WATCHLIST,
   journalEntries: [],
@@ -89,6 +120,7 @@ export const useMarketDataStore = create<MarketDataState>((set, get) => ({
         compareRefreshing: false,
         compareError: null,
         backendOnline: true,
+        marketSession: data.marketSession ?? get().marketSession,
       });
     } catch (err) {
       if (reqId !== latestCompareReqId) return;
@@ -130,6 +162,72 @@ export const useMarketDataStore = create<MarketDataState>((set, get) => ({
       // handled transparently by backendOnline indicator
     }
   },
+
+  loadMarketPulse: async () => {
+    try {
+      const pulse = await fetchMarketPulseApi();
+      set({
+        marketPulse: pulse,
+        marketSession: pulse.marketSession ?? get().marketSession,
+      });
+    } catch {
+      // non-blocking
+    }
+  },
+
+  loadScreenerSnapshot: async (force = false) => {
+    if (!force && get().screenerSnapshot) return;
+    if (get().screenerLoading) return;
+    set({ screenerLoading: true, screenerError: null });
+    try {
+      const snap = await fetchScreenerApi("score", "", 900);
+      set({
+        screenerSnapshot: snap,
+        screenerLoading: false,
+        screenerError: null,
+      });
+    } catch (err) {
+      set({
+        screenerLoading: false,
+        screenerError:
+          err instanceof Error
+            ? err.message
+            : "Gagal memuat screener emiten BEI.",
+      });
+    }
+  },
+
+  applyStreamEnvelope: (envelope) => {
+    set((state) => {
+      const nextTicks: Record<string, StreamQuoteTick> = { ...state.liveTicks };
+      for (const [ticker, q] of Object.entries(envelope.quotes ?? {})) {
+        const prev = state.liveTicks[ticker];
+        const prevPx =
+          prev?.price ??
+          state.compareData?.liveSnapshots?.[ticker]?.livePrice ??
+          q.price;
+        const direction: "up" | "down" | "flat" =
+          q.price > prevPx ? "up" : q.price < prevPx ? "down" : "flat";
+        const tickSeq =
+          direction !== "flat" ? (prev?.tickSeq ?? 0) + 1 : (prev?.tickSeq ?? 0);
+
+        nextTicks[ticker] = {
+          ...q,
+          direction,
+          tickSeq,
+        };
+      }
+      return {
+        liveTicks: nextTicks,
+        marketSession: envelope.marketSession ?? state.marketSession,
+        lastStreamAt: envelope.syncedAt,
+        streamConnected: true,
+        backendOnline: true,
+      };
+    });
+  },
+
+  setStreamConnected: (connected) => set({ streamConnected: connected }),
 
   hydrateUserLists: () => {
     if (typeof window === "undefined" || get().userListsHydrated) return;

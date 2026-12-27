@@ -269,6 +269,20 @@ def estimate_fair_value_intrinsic(
         if eps is not None and eps > 0:
             bank_per_bench = max(sector_avg_per, 12.5 if (roe or 0) >= 16.0 else 10.5)
             estimates.append(eps * bank_per_bench)
+    elif accounting_type == "commodity":
+        # Cyclical commodities MUST NOT use manufacturing 15x Graham Number (inflates target)
+        if eps is not None and eps > 0 and sector_avg_per > 0:
+            per_fair = eps * min(sector_avg_per, 8.5)
+            if math.isfinite(per_fair) and per_fair > 0:
+                estimates.append(per_fair)
+
+        if bv is not None and bv > 0 and sector_avg_pbv > 0:
+            quality_mult = 1.0
+            if roe is not None and roe > 0 and sector_avg_roe > 0:
+                quality_mult = clamp(roe / sector_avg_roe, 0.55, 1.35)
+            pbv_fair = bv * min(sector_avg_pbv, 1.8) * quality_mult
+            if math.isfinite(pbv_fair) and pbv_fair > 0:
+                estimates.append(pbv_fair)
     else:
         if eps is not None and eps > 0 and bv is not None and bv > 0:
             graham = math.sqrt(22.5 * eps * bv)
@@ -292,7 +306,8 @@ def estimate_fair_value_intrinsic(
         return snap_to_idx_tick(live_price * 0.85, allow_fca=allow_fca)
 
     blended = sum(estimates) / len(estimates)
-    bounded = clamp(blended, live_price * 0.50, live_price * 1.75)
+    max_mult = 1.45 if accounting_type == "commodity" else 1.75
+    bounded = clamp(blended, live_price * 0.50, live_price * max_mult)
     return snap_to_idx_tick(bounded, allow_fca=allow_fca)
 
 
@@ -351,6 +366,392 @@ def compute_price_zones(
     }
 
 
+def _make_factor(
+    metric: str,
+    observed: str,
+    benchmark: str,
+    delta: float,
+    note: str,
+) -> dict[str, Any]:
+    status = "positive" if delta > 0 else ("negative" if delta < 0 else "neutral")
+    return {
+        "metric": metric,
+        "observed": observed,
+        "benchmark": benchmark,
+        "delta": round(delta, 1),
+        "status": status,
+        "note": note,
+    }
+
+
+def compute_quant_score_detailed(
+    accounting_type: str,
+    per_ttm: float | None,
+    pbv_current: float | None,
+    mos_pct: float | None,
+    roe: float | None,
+    npm: float | None,
+    eps_growth: float | None,
+    ocf_billion: float | None,
+    fcf_billion: float | None,
+    der: float | None,
+    current_ratio: float | None,
+    altman_z: float | None,
+    zmijewski_x: float | None,
+    dist_ma200: float | None,
+    rsi14: float | None,
+    atr_pct: float | None,
+    sector_avg_per: float,
+    sector_avg_pbv: float,
+    sector_avg_roe: float,
+    sector_avg_der: float,
+    bank_health: dict[str, Any] | None = None,
+) -> tuple[int, dict[str, float], list[dict[str, Any]]]:
+    """
+    Explainable (XAI) Sector-Normalized Institutional Quant Score (0-100):
+      - Valuation (30 pts)
+      - Profitability & Cash Flow (30 pts)
+      - Business Health & Distress (25 pts)
+      - Technical Momentum & Risk (15 pts)
+    Returns (total_score, pillar_scores_dict, detailed_score_breakdown_list).
+    """
+    eff_sec_per = max(sector_avg_per, 11.5) if accounting_type == "banking" else max(sector_avg_per, 1.0)
+    eff_sec_pbv = max(sector_avg_pbv, 1.8) if accounting_type == "banking" else max(sector_avg_pbv, 0.2)
+    eff_sec_der = max(sector_avg_der, 4.5) if accounting_type == "banking" else max(sector_avg_der, 0.1)
+
+    # 1. Valuation (max 30, base 12)
+    val_score = 12.0
+    val_factors: list[dict[str, Any]] = []
+    if per_ttm is not None:
+        if per_ttm <= 0:
+            delta = -6.0
+            note = "Laba bersih negatif (rugi), penalti valuasi."
+        else:
+            rel_per = per_ttm / eff_sec_per
+            if rel_per <= 0.75:
+                delta = 8.0
+                note = "Diskon tajam (≤ 0,75x PER sektor)."
+            elif rel_per <= 1.08:
+                delta = 5.0
+                note = "Valuasi wajar hingga murah dibanding peer sektor."
+            elif rel_per <= 1.35:
+                delta = 1.5
+                note = "Sedikit premium terhadap median sektor."
+            else:
+                delta = -3.0
+                note = "Premium tinggi (> 1,35x PER sektor)."
+        val_score += delta
+        val_factors.append(
+            _make_factor("PER (TTM)", _fmt_id(per_ttm, 1, "x"), f"Sektor {_fmt_id(eff_sec_per, 1, 'x')}", delta, note)
+        )
+
+    if pbv_current is not None:
+        if pbv_current <= 0:
+            delta = -4.0
+            note = "Ekuitas negatif (PBV tidak valid)."
+        else:
+            rel_pbv = pbv_current / eff_sec_pbv
+            if rel_pbv <= 0.85:
+                delta = 5.0
+                note = "Harga buku diskon (≤ 0,85x PBV sektor)."
+            elif rel_pbv <= 1.35:
+                delta = 2.5
+                note = "PBV sejalan dengan kualitas rata-rata sektor."
+            elif rel_pbv > 2.5:
+                delta = -3.0
+                note = "PBV sangat mahal (> 2,5x PBV sektor)."
+            else:
+                delta = 0.0
+                note = "PBV moderat di atas median sektor."
+        val_score += delta
+        val_factors.append(
+            _make_factor("PBV", _fmt_id(pbv_current, 2, "x"), f"Sektor {_fmt_id(eff_sec_pbv, 1, 'x')}", delta, note)
+        )
+
+    if mos_pct is not None:
+        if mos_pct >= 12.0:
+            delta = 5.0
+            note = "Margin of Safety tebal (≥ 12% di bawah nilai wajar)."
+        elif mos_pct >= 4.0:
+            delta = 3.0
+            note = "Tersedia bantalan diskon aman (4%–12%)."
+        elif mos_pct < -3.0:
+            delta = -4.0
+            note = "Harga sudah di atas estimasi nilai wajar intrinsik."
+        else:
+            delta = 0.0
+            note = "Harga mendekati nilai wajar (netral)."
+        val_score += delta
+        val_factors.append(
+            _make_factor("Margin of Safety", _fmt_id(mos_pct, 1, "%"), "Ideal ≥ +10%", delta, note)
+        )
+    val_score = clamp(val_score, 0.0, 30.0)
+
+    # 2. Profitability & Cash Flow (max 30, base 12)
+    prof_score = 12.0
+    prof_factors: list[dict[str, Any]] = []
+    if roe is not None:
+        if roe <= 0:
+            delta = -8.0
+            note = "ROE negatif — perusahaan mencetak rugi bersih."
+        else:
+            rel_roe = roe / max(sector_avg_roe, 1.0)
+            if rel_roe >= 1.15:
+                delta = 8.0
+                note = "ROE unggul jauh di atas median sektor (≥ 1,15x)."
+            elif rel_roe >= 0.9:
+                delta = 5.0
+                note = "ROE kompetitif sejalan standar institusional sektor."
+            else:
+                delta = 1.5
+                note = "ROE positif namun masih di bawah rata-rata sektor."
+        prof_score += delta
+        prof_factors.append(
+            _make_factor("ROE", _fmt_id(roe, 1, "%"), f"Sektor {_fmt_id(sector_avg_roe, 1, '%')}", delta, note)
+        )
+
+    if npm is not None:
+        if npm >= 15.0:
+            delta = 4.0
+            note = "Margin laba bersih tebal (≥ 15%)."
+        elif npm >= 8.0:
+            delta = 2.0
+            note = "Margin laba bersih sehat (8%–15%)."
+        elif npm <= 0:
+            delta = -4.0
+            note = "Margin bersih negatif."
+        else:
+            delta = 0.0
+            note = "Margin tipis namun positif (< 8%)."
+        prof_score += delta
+        prof_factors.append(
+            _make_factor("Net Profit Margin", _fmt_id(npm, 1, "%"), "Sehat ≥ 10%", delta, note)
+        )
+
+    if eps_growth is not None:
+        if eps_growth >= 10.0:
+            delta = 4.0
+            note = "Pertumbuhan laba tahunan kuat (≥ +10% YoY)."
+        elif eps_growth >= 0:
+            delta = 2.0
+            note = "Laba per saham tetap bertumbuh positif."
+        elif eps_growth <= -10.0:
+            delta = -5.0
+            note = "Kontraksi laba dalam (≤ -10% YoY — sinyal value trap)."
+        else:
+            delta = 0.0
+            note = "Kontraksi laba ringan (-10% s/d 0%)."
+        prof_score += delta
+        prof_factors.append(
+            _make_factor("Pertumbuhan EPS YoY", _fmt_id(eps_growth, 1, "%"), "Target > 0%", delta, note)
+        )
+
+    if accounting_type == "banking":
+        if roe is not None and roe >= 16.0:
+            prof_score += 2.0
+            prof_factors.append(
+                _make_factor("Efisiensi Modal Bank", _fmt_id(roe, 1, "%"), "Bank Elit ≥ 16%", 2.0, "Penyesuaian bank: OCF/FCF negatif akibat ekspansi kredit tidak dipenalti.")
+            )
+    else:
+        if ocf_billion is not None and ocf_billion > 0:
+            prof_score += 1.0
+            prof_factors.append(
+                _make_factor("Operating Cash Flow", f"Rp {_fmt_id(ocf_billion, 0)} M", "> Rp 0", 1.0, "Laba terkonfirmasi menjadi uang kas operasional nyata.")
+            )
+        if fcf_billion is not None and fcf_billion > 0:
+            prof_score += 1.0
+            prof_factors.append(
+                _make_factor("Free Cash Flow", f"Rp {_fmt_id(fcf_billion, 0)} M", "> Rp 0", 1.0, "Surplus kas bebas untuk dividen dan ekspansi mandiri.")
+            )
+    prof_score = clamp(prof_score, 0.0, 30.0)
+
+    # 3. Business Health & Distress (max 25, base 14)
+    health_score = 14.0
+    health_factors: list[dict[str, Any]] = []
+    if accounting_type == "banking":
+        if bank_health:
+            car = safe_float(bank_health.get("carPct"))
+            npl = safe_float(bank_health.get("nplGrossPct"))
+            casa = safe_float(bank_health.get("casaPct"))
+            if car is not None:
+                d = 4.0 if car >= 20.0 else (2.0 if car >= 15.0 else -4.0)
+                health_score += d
+                health_factors.append(_make_factor("CAR Bank", _fmt_id(car, 1, "%"), "OJK ≥ 15%", d, "Kecukupan modal inti perbankan."))
+            if npl is not None:
+                d = 4.0 if npl <= 2.2 else (1.0 if npl <= 3.2 else -5.0)
+                health_score += d
+                health_factors.append(_make_factor("NPL Gross", _fmt_id(npl, 1, "%"), "Sehat ≤ 2,2%", d, "Kualitas kredit bermasalah perbankan."))
+            if casa is not None:
+                d = 3.0 if casa >= 70.0 else (1.5 if casa >= 55.0 else 0.0)
+                health_score += d
+                health_factors.append(_make_factor("CASA Ratio", _fmt_id(casa, 1, "%"), "Unggul ≥ 70%", d, "Proporsi dana murah giro & tabungan."))
+        elif der is not None and der > 0:
+            rel_der = der / eff_sec_der
+            d = 6.0 if rel_der <= 1.15 else 2.5
+            health_score += d
+            health_factors.append(
+                _make_factor(
+                    "Struktur DPK / DER Bank",
+                    _fmt_id(der, 2, "x"),
+                    f"Peer Bank {_fmt_id(eff_sec_der, 1, 'x')}",
+                    d,
+                    "Leverage DPK terkendali; Altman Z & Zmijewski X dikecualikan sesuai standar PSAK Bank.",
+                )
+            )
+    else:
+        if der is not None:
+            if der < 0:
+                d = -8.0
+                note = "Ekuitas negatif (defisiensi modal)."
+            else:
+                rel_der = der / max(sector_avg_der, 0.1)
+                if rel_der <= 0.8:
+                    d = 4.0
+                    note = "Utang sangat konservatif dibanding rata-rata sektor."
+                elif rel_der <= 1.25:
+                    d = 2.0
+                    note = "Rasio utang sejalan dengan struktur modal sektor."
+                elif der > 2.0:
+                    d = -4.0
+                    note = "Leverage tinggi (DER > 2,0x) — risiko beban bunga."
+                else:
+                    d = 0.0
+                    note = "Leverage moderat."
+            health_score += d
+            health_factors.append(_make_factor("DER", _fmt_id(der, 2, "x"), f"Sektor {_fmt_id(sector_avg_der, 2, 'x')}", d, note))
+
+        if current_ratio is not None:
+            if current_ratio >= 1.8:
+                d = 3.0
+                note = "Likuiditas jangka pendek sangat kuat (≥ 1,8x)."
+            elif current_ratio >= 1.1:
+                d = 1.5
+                note = "Aset lancar cukup menutup kewajiban < 12 bulan."
+            elif current_ratio < 0.9:
+                d = -3.5
+                note = "Likuiditas jangka pendek ketat (< 0,9x)."
+            else:
+                d = 0.0
+                note = "Likuiditas batas aman tipis (0,9x–1,1x)."
+            health_score += d
+            health_factors.append(_make_factor("Current Ratio", _fmt_id(current_ratio, 2, "x"), "Aman ≥ 1,5x", d, note))
+
+        if altman_z is not None:
+            if altman_z > 2.99:
+                d = 2.0
+                note = "Zona Aman kebangkrutan (> 2,99)."
+            elif altman_z < 1.81:
+                d = -4.0
+                note = "Zona Distress Altman (< 1,81)."
+            else:
+                d = 0.0
+                note = "Grey Area Altman (1,81–2,99)."
+            health_score += d
+            health_factors.append(_make_factor("Altman Z-Score", _fmt_id(altman_z, 2), "Aman > 2,99", d, note))
+
+        if zmijewski_x is not None:
+            if zmijewski_x < -1.0:
+                d = 2.0
+                note = "Sehat jauh di zona Non-Distress (< -1,0)."
+            elif zmijewski_x >= 0:
+                d = -5.0
+                note = "Indikasi risiko financial distress (≥ 0)."
+            else:
+                d = 0.0
+                note = "Zona Non-Distress moderat (-1,0 s/d 0)."
+            health_score += d
+            health_factors.append(_make_factor("Zmijewski X-Score", _fmt_id(zmijewski_x, 2), "Sehat < 0", d, note))
+    health_score = clamp(health_score, 0.0, 25.0)
+
+    # 4. Technical Momentum & Risk (max 15, base 8)
+    tech_score = 8.0
+    tech_factors: list[dict[str, Any]] = []
+    if dist_ma200 is not None:
+        if dist_ma200 >= 0:
+            d = 3.5
+            note = "Harga di atas MA200 (konfirmasi Uptrend jangka panjang)."
+        elif dist_ma200 <= -12.0:
+            d = -3.5
+            note = "Downtrend cukup dalam (≤ -12% di bawah MA200)."
+        else:
+            d = -1.0
+            note = "Masih konsolidasi tipis di bawah MA200."
+        tech_score += d
+        tech_factors.append(_make_factor("Tren vs MA200", _fmt_id(dist_ma200, 1, "%"), "Uptrend ≥ 0%", d, note))
+
+    if rsi14 is not None:
+        if 38.0 <= rsi14 <= 64.0:
+            d = 2.0
+            note = "Momentum sehat (tidak jenuh beli / jenuh jual)."
+        elif rsi14 >= 75.0:
+            d = -1.5
+            note = "Overbought ekstrem (≥ 75), rawan koreksi jangka pendek."
+        else:
+            d = 0.0
+            note = "Area transisi / oversold momentum."
+        tech_score += d
+        tech_factors.append(_make_factor("RSI (14)", _fmt_id(rsi14, 1), "Ideal 38–64", d, note))
+
+    if atr_pct is not None:
+        if atr_pct <= 1.6:
+            d = 1.5
+            note = "Volatilitas harian tenang & stabil (≤ 1,6%)."
+        elif atr_pct >= 3.2:
+            d = -1.5
+            note = "Ayunan harga harian volatil (≥ 3,2%)."
+        else:
+            d = 0.0
+            note = "Volatilitas harian normal pasar BEI."
+        tech_score += d
+        tech_factors.append(_make_factor("Volatilitas ATR %", _fmt_id(atr_pct, 2, "%"), "Stabil ≤ 1,6%", d, note))
+    tech_score = clamp(tech_score, 0.0, 15.0)
+
+    raw_sum = val_score + prof_score + health_score + tech_score
+    total = int(round(clamp(raw_sum, 15.0, 96.0)))
+
+    pillar_scores = {
+        "valuation": round(val_score, 1),
+        "profitability": round(prof_score, 1),
+        "health": round(health_score, 1),
+        "technical": round(tech_score, 1),
+    }
+    breakdown = [
+        {
+            "key": "valuation",
+            "title": "Valuasi & Harga Wajar",
+            "score": round(val_score, 1),
+            "maxScore": 30,
+            "baseScore": 12.0,
+            "factors": val_factors,
+        },
+        {
+            "key": "profitability",
+            "title": "Profitabilitas & Arus Kas",
+            "score": round(prof_score, 1),
+            "maxScore": 30,
+            "baseScore": 12.0,
+            "factors": prof_factors,
+        },
+        {
+            "key": "health",
+            "title": "Kesehatan Bisnis & Distress",
+            "score": round(health_score, 1),
+            "maxScore": 25,
+            "baseScore": 14.0,
+            "factors": health_factors,
+        },
+        {
+            "key": "technical",
+            "title": "Momentum Teknikal & Risiko",
+            "score": round(tech_score, 1),
+            "maxScore": 15,
+            "baseScore": 8.0,
+            "factors": tech_factors,
+        },
+    ]
+    return total, pillar_scores, breakdown
+
+
 def compute_quant_score(
     accounting_type: str,
     per_ttm: float | None,
@@ -374,158 +775,30 @@ def compute_quant_score(
     sector_avg_der: float,
     bank_health: dict[str, Any] | None = None,
 ) -> tuple[int, dict[str, float]]:
-    """
-    Sector-normalized Institutional Quant Score (0-100):
-      - Valuation (30 pts)
-      - Profitability & Cash Flow (30 pts)
-      - Business Health & Distress (25 pts)
-      - Technical Momentum & Risk (15 pts)
-    """
-    # 1. Valuation (max 30)
-    val_score = 12.0
-    if per_ttm is not None:
-        if per_ttm <= 0:
-            val_score -= 6.0
-        else:
-            rel_per = per_ttm / max(sector_avg_per, 1.0)
-            if rel_per <= 0.75:
-                val_score += 8.0
-            elif rel_per <= 1.05:
-                val_score += 5.0
-            elif rel_per <= 1.35:
-                val_score += 1.5
-            else:
-                val_score -= 3.0
-
-    if pbv_current is not None:
-        if pbv_current <= 0:
-            val_score -= 4.0
-        else:
-            rel_pbv = pbv_current / max(sector_avg_pbv, 0.2)
-            if rel_pbv <= 0.85:
-                val_score += 5.0
-            elif rel_pbv <= 1.25:
-                val_score += 2.5
-            elif rel_pbv > 2.5:
-                val_score -= 3.0
-
-    if mos_pct is not None:
-        if mos_pct >= 12.0:
-            val_score += 5.0
-        elif mos_pct >= 4.0:
-            val_score += 3.0
-        elif mos_pct < -3.0:
-            val_score -= 4.0
-    val_score = clamp(val_score, 0.0, 30.0)
-
-    # 2. Profitability & Cash Flow (max 30)
-    prof_score = 12.0
-    if roe is not None:
-        if roe <= 0:
-            prof_score -= 8.0
-        else:
-            rel_roe = roe / max(sector_avg_roe, 1.0)
-            if rel_roe >= 1.15:
-                prof_score += 8.0
-            elif rel_roe >= 0.9:
-                prof_score += 5.0
-            else:
-                prof_score += 1.5
-    if npm is not None:
-        if npm >= 15.0:
-            prof_score += 4.0
-        elif npm >= 8.0:
-            prof_score += 2.0
-        elif npm <= 0:
-            prof_score -= 4.0
-    if eps_growth is not None:
-        if eps_growth >= 10.0:
-            prof_score += 4.0
-        elif eps_growth >= 0:
-            prof_score += 2.0
-        elif eps_growth <= -10.0:
-            prof_score -= 5.0
-    if ocf_billion is not None and ocf_billion > 0:
-        prof_score += 1.0
-    if fcf_billion is not None and fcf_billion > 0:
-        prof_score += 1.0
-    prof_score = clamp(prof_score, 0.0, 30.0)
-
-    # 3. Business Health & Distress (max 25)
-    health_score = 14.0
-    if accounting_type == "banking":
-        if bank_health:
-            car = safe_float(bank_health.get("carPct"))
-            npl = safe_float(bank_health.get("nplGrossPct"))
-            casa = safe_float(bank_health.get("casaPct"))
-            if car is not None:
-                health_score += 4.0 if car >= 20.0 else (2.0 if car >= 15.0 else -4.0)
-            if npl is not None:
-                health_score += 4.0 if npl <= 2.2 else (1.0 if npl <= 3.2 else -5.0)
-            if casa is not None:
-                health_score += 3.0 if casa >= 70.0 else (1.5 if casa >= 55.0 else 0.0)
-        elif der is not None and der > 0:
-            rel_der = der / max(sector_avg_der, 1.0)
-            health_score += 6.0 if rel_der <= 1.05 else 2.0
-    else:
-        if der is not None:
-            if der < 0:
-                health_score -= 8.0
-            else:
-                rel_der = der / max(sector_avg_der, 0.1)
-                if rel_der <= 0.8:
-                    health_score += 4.0
-                elif rel_der <= 1.25:
-                    health_score += 2.0
-                elif der > 2.0:
-                    health_score -= 4.0
-        if current_ratio is not None:
-            if current_ratio >= 1.8:
-                health_score += 3.0
-            elif current_ratio >= 1.1:
-                health_score += 1.5
-            elif current_ratio < 0.9:
-                health_score -= 3.5
-        if altman_z is not None:
-            if altman_z > 2.99:
-                health_score += 2.0
-            elif altman_z < 1.81:
-                health_score -= 4.0
-        if zmijewski_x is not None:
-            if zmijewski_x < -1.0:
-                health_score += 2.0
-            elif zmijewski_x >= 0:
-                health_score -= 5.0
-    health_score = clamp(health_score, 0.0, 25.0)
-
-    # 4. Technical Momentum & Risk (max 15)
-    tech_score = 8.0
-    if dist_ma200 is not None:
-        if dist_ma200 >= 0:
-            tech_score += 3.5
-        elif dist_ma200 <= -12.0:
-            tech_score -= 3.5
-        else:
-            tech_score -= 1.0
-    if rsi14 is not None:
-        if 38.0 <= rsi14 <= 64.0:
-            tech_score += 2.0
-        elif rsi14 >= 75.0:
-            tech_score -= 1.5
-    if atr_pct is not None:
-        if atr_pct <= 1.6:
-            tech_score += 1.5
-        elif atr_pct >= 3.2:
-            tech_score -= 1.5
-    tech_score = clamp(tech_score, 0.0, 15.0)
-
-    total = int(round(clamp(val_score + prof_score + health_score + tech_score, 15.0, 96.0)))
-    return total, {
-        "valuation": round(val_score, 1),
-        "profitability": round(prof_score, 1),
-        "health": round(health_score, 1),
-        "technical": round(tech_score, 1),
-    }
+    total, pillars, _ = compute_quant_score_detailed(
+        accounting_type=accounting_type,
+        per_ttm=per_ttm,
+        pbv_current=pbv_current,
+        mos_pct=mos_pct,
+        roe=roe,
+        npm=npm,
+        eps_growth=eps_growth,
+        ocf_billion=ocf_billion,
+        fcf_billion=fcf_billion,
+        der=der,
+        current_ratio=current_ratio,
+        altman_z=altman_z,
+        zmijewski_x=zmijewski_x,
+        dist_ma200=dist_ma200,
+        rsi14=rsi14,
+        atr_pct=atr_pct,
+        sector_avg_per=sector_avg_per,
+        sector_avg_pbv=sector_avg_pbv,
+        sector_avg_roe=sector_avg_roe,
+        sector_avg_der=sector_avg_der,
+        bank_health=bank_health,
+    )
+    return total, pillars
 
 
 def _fmt_id(val: float | None, decimals: int = 1, suffix: str = "") -> str:
@@ -569,6 +842,11 @@ def build_stock_analysis_package(
     sector_avg_pbv = safe_float(anchor_row.get("sector_avg_pbv")) or sec_defaults["sector_avg_pbv"]
     sector_avg_roe = safe_float(anchor_row.get("sector_avg_roe")) or sec_defaults["sector_avg_roe"]
     sector_avg_der = safe_float(anchor_row.get("sector_avg_der")) or sec_defaults["sector_avg_der"]
+    if is_bank:
+        # Guard against TradingView non-DPK debt_to_equity distorting banking benchmarks
+        sector_avg_per = max(sector_avg_per, 11.5)
+        sector_avg_pbv = max(sector_avg_pbv, 1.8)
+        sector_avg_der = max(sector_avg_der, 4.8)
 
     hist_meta = anchor_row.get("hist_5y_benchmark") if isinstance(anchor_row.get("hist_5y_benchmark"), dict) else {}
     meta_block = hist_meta.get("_meta") if isinstance(hist_meta.get("_meta"), dict) else {}
@@ -622,7 +900,11 @@ def build_stock_analysis_package(
     fcf_billion = safe_float(anchor_row.get("fcf_billion"))
     capex_billion = safe_float(anchor_row.get("capex_billion"))
     dps = safe_float(anchor_row.get("dps"))
-    dpr = safe_float(anchor_row.get("dpr"))
+    # Strict mathematical coherence: DPR = (DPS / EPS TTM) * 100% when both are positive
+    if dps is not None and dps >= 0 and eps_ttm is not None and eps_ttm > 0:
+        dpr = round((dps / eps_ttm) * 100.0, 1)
+    else:
+        dpr = safe_float(anchor_row.get("dpr"))
     div_streak = int(safe_float(anchor_row.get("dividend_streak_5y"), 0) or 0)
 
     # LIVE REACTIVE CALCULATIONS (always recomputed against live_price!)
@@ -697,7 +979,7 @@ def build_stock_analysis_package(
         atr_pct=atr_pct,
     )
 
-    quant_score, pillar_scores = compute_quant_score(
+    quant_score, pillar_scores, score_breakdown = compute_quant_score_detailed(
         accounting_type=accounting_type,
         per_ttm=per_ttm,
         pbv_current=pbv_current,
@@ -836,8 +1118,8 @@ def build_stock_analysis_package(
         "interest_coverage": {"rawValue": None if is_bank else interest_coverage, "isNotApplicable": is_bank, "isWarning": (not is_bank) and interest_coverage is not None and interest_coverage < 2.0},
         "altman_z": {"rawValue": None if is_bank else altman_z, "isNotApplicable": is_bank, "isWarning": (not is_bank) and altman_z is not None and altman_z < 1.81},
         "zmijewski_x": {"rawValue": None if is_bank else zmijewski_x, "isNotApplicable": is_bank, "isWarning": (not is_bank) and zmijewski_x is not None and zmijewski_x >= 0},
-        "ocf": {"rawValue": ocf_billion, "isNotApplicable": False, "isWarning": ocf_billion is not None and ocf_billion <= 0},
-        "fcf": {"rawValue": fcf_billion, "isNotApplicable": False, "isWarning": fcf_billion is not None and fcf_billion <= 0},
+        "ocf": {"rawValue": ocf_billion, "isNotApplicable": False, "isWarning": (not is_bank) and ocf_billion is not None and ocf_billion <= 0},
+        "fcf": {"rawValue": fcf_billion, "isNotApplicable": False, "isWarning": (not is_bank) and fcf_billion is not None and fcf_billion <= 0},
         "capex": {"rawValue": capex_billion, "isNotApplicable": False, "isWarning": False},
         "sgr": {"rawValue": sgr, "isNotApplicable": False, "isWarning": sgr is not None and sgr <= 0},
         "div_yield": {"rawValue": div_yield, "isNotApplicable": False, "isWarning": False},
@@ -923,6 +1205,7 @@ def build_stock_analysis_package(
             "maxDrawdown1Y": round(max_dd_1y, 1),
             "support1": price_zones["entryLow"],
             "resistance1": price_zones["fairValueTarget"],
+            "sparkline30d": live_snap.get("sparkline30d") or [],
         },
         "metrics": metrics_30,
         "decisionProfile": {
@@ -930,6 +1213,7 @@ def build_stock_analysis_package(
             "verdictStatus": verdict_status,
             "quantScore": quant_score,
             "pillarScores": pillar_scores,
+            "scoreBreakdown": score_breakdown,
             "priceZones": price_zones,
             "simpleNarrative": {
                 "reasons": simple_reasons,

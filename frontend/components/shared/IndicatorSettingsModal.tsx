@@ -6,6 +6,7 @@ import {
   CATEGORY_DEFINITIONS,
   METRIC_DEFINITIONS,
 } from "@/lib/fundamentalEngine";
+import { useT } from "@/lib/i18n";
 import { useStockStore } from "@/store/useStockStore";
 import { cn } from "@/lib/utils";
 
@@ -18,6 +19,7 @@ export function IndicatorSettingsModal({
   isOpen,
   onClose,
 }: IndicatorSettingsModalProps) {
+  const { t, ui } = useT();
   const hiddenMetricIds = useStockStore((s) => s.hiddenMetricIds);
   const toggleMetricVisibility = useStockStore((s) => s.toggleMetricVisibility);
   const setCategoryMetricsVisibility = useStockStore(
@@ -54,13 +56,13 @@ export function IndicatorSettingsModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-border-subtle bg-surface shadow-2xl sm:rounded-2xl"
+        className="luxury-panel flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-border-subtle px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-elevated text-ink">
+            <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border-strong bg-elevated text-accent">
               <SlidersHorizontal className="h-4 w-4" />
             </span>
             <div>
@@ -68,11 +70,10 @@ export function IndicatorSettingsModal({
                 id="indicator-settings-title"
                 className="font-display text-base font-bold tracking-tight text-ink sm:text-lg"
               >
-                Atur Indikator Matriks
+                {ui.modals.indicatorSettingsTitle}
               </h3>
               <p className="text-xs text-ink-muted">
-                Centang metrik fundamental &amp; teknikal yang ingin ditampilkan
-                ({activeCount}/{totalMetrics} aktif)
+                {activeCount}/{totalMetrics} {ui.common.active}
               </p>
             </div>
           </div>
@@ -80,7 +81,7 @@ export function IndicatorSettingsModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup pengaturan indikator"
+            aria-label={ui.common.close}
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border-subtle bg-canvas text-ink-secondary transition-colors hover:bg-elevated hover:text-ink"
           >
             <X className="h-4 w-4" />
@@ -107,7 +108,7 @@ export function IndicatorSettingsModal({
                       {category.numberLabel}
                     </span>
                     <h4 className="text-xs font-bold text-ink sm:text-sm">
-                      {category.title}
+                      {t.matrix.categories[category.id]}
                     </h4>
                     <span className="font-mono text-[11px] text-ink-muted">
                       ({visibleInCat}/{items.length})
@@ -121,7 +122,7 @@ export function IndicatorSettingsModal({
                     }
                     className="rounded-md border border-border-subtle bg-surface px-2 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink"
                   >
-                    {allVisible ? "Sembunyikan Grup" : "Pilih Semua"}
+                    {allVisible ? ui.modals.hideAll : ui.modals.showAll}
                   </button>
                 </div>
 
@@ -194,7 +195,9 @@ export function IndicatorSettingsModal({
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:bg-elevated disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            <span>Tampilkan Semua ({totalMetrics})</span>
+            <span>
+              {ui.modals.showAll} ({totalMetrics})
+            </span>
           </button>
 
           <button
@@ -202,7 +205,7 @@ export function IndicatorSettingsModal({
             onClick={onClose}
             className="inline-flex h-9 items-center rounded-lg bg-cta px-4 text-xs font-semibold text-cta-fg transition-colors hover:bg-cta-hover"
           >
-            Terapkan &amp; Tutup
+            {ui.common.apply}
           </button>
         </div>
       </div>

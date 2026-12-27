@@ -2,8 +2,10 @@
 
 import * as React from "react";
 import {
+  Activity,
   Building2,
   Check,
+  Compass,
   Database,
   Flame,
   Layers,
@@ -14,7 +16,9 @@ import {
   X,
 } from "lucide-react";
 import { BrandLogo } from "@/components/layout/BrandLogo";
+import { LanguageSwitcher } from "@/components/layout/LanguageSwitcher";
 import { searchStocksApi } from "@/lib/apiClient";
+import { localizeSectorName, useT } from "@/lib/i18n";
 import { MAX_STOCKS, useStockStore } from "@/store/useStockStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
 import { useWorkspaceStore } from "@/store/useWorkspaceStore";
@@ -67,6 +71,7 @@ const SOURCE_META: {
 ];
 
 export function HamburgerDrawer() {
+  const { t, ui, locale } = useT();
   const isDrawerOpen = useWorkspaceStore((s) => s.isDrawerOpen);
   const setDrawerOpen = useWorkspaceStore((s) => s.setDrawerOpen);
   const setActiveTab = useWorkspaceStore((s) => s.setActiveTab);
@@ -79,6 +84,7 @@ export function HamburgerDrawer() {
   const presets = useMarketDataStore((s) => s.presets);
   const sourcesHealth = useMarketDataStore((s) => s.sourcesHealth);
   const backendOnline = useMarketDataStore((s) => s.backendOnline);
+  const streamConnected = useMarketDataStore((s) => s.streamConnected);
 
   React.useEffect(() => {
     if (!isDrawerOpen) return;
@@ -156,8 +162,8 @@ export function HamburgerDrawer() {
         <div className="flex h-16 shrink-0 items-center justify-between border-b border-border-subtle px-4">
           <div className="flex flex-col">
             <BrandLogo size="sm" />
-            <span className="mt-0.5 text-xs text-ink-muted">
-              Workspace Analitik Live BEI
+            <span className="mt-0.5 text-[11px] text-ink-muted">
+              {ui.workbench.subtitle}
             </span>
           </div>
           <button
@@ -179,7 +185,7 @@ export function HamburgerDrawer() {
                 id="drawer-sectors-heading"
                 className="text-xs font-semibold tracking-wider text-ink-muted uppercase"
               >
-                Filter Cepat Sektor IDX-IC
+                {t.drawer.sectorsTitle}
               </h2>
             </div>
 
@@ -198,7 +204,9 @@ export function HamburgerDrawer() {
                         : "text-ink-secondary hover:bg-elevated hover:text-ink"
                     )}
                   >
-                    <span className="truncate">{label}</span>
+                    <span className="truncate">
+                      {localizeSectorName(label, locale)}
+                    </span>
                     <span
                       className={cn(
                         "ml-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap",
@@ -227,7 +235,7 @@ export function HamburgerDrawer() {
                   id="drawer-presets-heading"
                   className="text-xs font-semibold tracking-wider text-ink-muted uppercase"
                 >
-                  Preset Komparasi 1-Klik
+                  {t.drawer.presetsTitle}
                 </h2>
               </div>
 
@@ -280,22 +288,60 @@ export function HamburgerDrawer() {
             </section>
           )}
 
-          {/* Real Live 4-Channel Source Telemetry */}
+          {/* Real Live 4-Channel Source Telemetry & Enterprise Architecture */}
           <section
             aria-labelledby="drawer-sources-heading"
             className="border-t border-border-subtle pt-5"
           >
-            <div className="mb-2.5 flex items-center gap-2">
-              <Database className="h-3.5 w-3.5 text-ink-muted" />
-              <h2
-                id="drawer-sources-heading"
-                className="text-xs font-semibold tracking-wider text-ink-muted uppercase"
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="h-3.5 w-3.5 text-ink-muted" />
+                <h2
+                  id="drawer-sources-heading"
+                  className="text-xs font-semibold tracking-wider text-ink-muted uppercase"
+                >
+                  {t.drawer.telemetryTitle}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab("screener");
+                  setDrawerOpen(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-elevated px-2 py-0.5 text-[10px] font-semibold text-ink hover:border-border-strong"
               >
-                Kesehatan 4 Kanal Live
-              </h2>
+                <Compass className="h-3 w-3" />
+                <span>Screener</span>
+              </button>
             </div>
 
             <div className="space-y-2 rounded-xl border border-border-subtle bg-canvas p-3">
+              {/* Live Architecture KPI Mini Grid */}
+              <div className="grid grid-cols-2 gap-1.5 border-b border-border-subtle pb-2.5 text-[10px]">
+                <div className="rounded-lg border border-border-subtle bg-surface px-2 py-1.5">
+                  <span className="block text-ink-muted">Cakupan BEI</span>
+                  <span className="font-mono text-xs font-bold text-ink tabular-nums">
+                    {(sourcesHealth?.masterEmitenCount ?? 841).toLocaleString(
+                      "id-ID"
+                    )}{" "}
+                    Emiten
+                  </span>
+                </div>
+                <div className="rounded-lg border border-border-subtle bg-surface px-2 py-1.5">
+                  <span className="block text-ink-muted">Live SSE Stream</span>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 font-mono text-xs font-bold",
+                      streamConnected ? "text-positive" : "text-ink-secondary"
+                    )}
+                  >
+                    <Activity className="h-3 w-3" />
+                    <span>{streamConnected ? "Aktif" : "Standby"}</span>
+                  </span>
+                </div>
+              </div>
+
               {SOURCE_META.map((source) => {
                 const circuit = sourcesHealth?.sources?.[source.key];
                 const isOnline =
@@ -342,9 +388,8 @@ export function HamburgerDrawer() {
               })}
 
               {sourcesHealth && (
-                <p className="pt-1 font-mono text-[11px] text-ink-muted">
-                  Supabase: {sourcesHealth.masterEmitenCount.toLocaleString("id-ID")}{" "}
-                  emiten BEI • {sourcesHealth.syncedAt}
+                <p className="pt-1 font-mono text-[10px] text-ink-muted">
+                  Zero-Fake-Data Policy • Sync {sourcesHealth.syncedAt}
                 </p>
               )}
             </div>
@@ -352,9 +397,22 @@ export function HamburgerDrawer() {
         </div>
 
         <div className="shrink-0 border-t border-border-subtle px-4 py-3 text-xs text-ink-muted">
+          <div className="mb-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("demo");
+                setDrawerOpen(false);
+              }}
+              className="rounded-lg border border-positive-border bg-positive-soft px-2.5 py-1 text-[11px] font-bold text-positive hover:opacity-90"
+            >
+              Demo 100M
+            </button>
+            <LanguageSwitcher />
+          </div>
           <div className="flex items-center justify-between">
-            <span>EquiLens Live Terminal</span>
-            <span className="font-mono text-[11px]">v2.0 • BEI</span>
+            <span>EquiLens Enterprise</span>
+            <span className="font-mono text-[11px]">v6.0 • IDX</span>
           </div>
         </div>
       </aside>

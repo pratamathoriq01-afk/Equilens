@@ -20,28 +20,69 @@ import {
 import { useTheme } from "next-themes";
 import {
   AlertTriangle,
+  Bell,
+  Camera,
+  Eye,
+  EyeOff,
   Loader2,
+  Magnet,
   Maximize2,
   Minimize2,
+  Minus,
+  MousePointer2,
+  PencilRuler,
+  Radio,
   RefreshCw,
+  SlidersHorizontal,
+  Square,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+  Undo2,
+  Wallet,
   X,
 } from "lucide-react";
 import { formatPercent, formatRupiah } from "@/data/stocksCatalog";
 import { fetchChartApi } from "@/lib/apiClient";
-import { useStockStore } from "@/store/useStockStore";
+import { useT, translateSession } from "@/lib/i18n";
+import {
+  INDICATOR_MAP,
+  INDICATOR_REGISTRY,
+  computeIndicator,
+  formatIndicatorChipLabel,
+} from "@/lib/indicators/registry";
+import type { ActiveIndicatorInstance } from "@/lib/indicators/types";
+import { computeTechnicalConsensus } from "@/lib/technicalIndicators";
+import { ChartDrawingOverlay } from "@/components/shared/ChartDrawingOverlay";
+import { IndicatorLibraryModal } from "@/components/shared/IndicatorLibraryModal";
+import {
+  useChartDrawingsStore,
+  type DrawingToolType,
+} from "@/store/useChartDrawingsStore";
+import { useChartIndicatorsStore } from "@/store/useChartIndicatorsStore";
 import { useMarketDataStore } from "@/store/useMarketDataStore";
+import {
+  usePaperTradingStore,
+  type DemoPosition,
+} from "@/store/usePaperTradingStore";
+import {
+  usePriceAlertsStore,
+  type PriceAlertItem,
+} from "@/store/usePriceAlertsStore";
+import { useStockStore } from "@/store/useStockStore";
 import type {
   ChartApiResponse,
   ChartOhlcvBar,
+  ChartTimeframe,
   PriceZonesApi,
+  StreamQuoteTick,
 } from "@/types/fundamental";
 import { cn } from "@/lib/utils";
 
 type ChartViewMode = "price-zone" | "compare-pct";
 type PriceStyle = "area" | "candle";
-type ChartTimeframe = "1M" | "3M" | "1Y" | "5Y";
 
-const TIMEFRAMES: ChartTimeframe[] = ["1M", "3M", "1Y", "5Y"];
+const TIMEFRAMES: ChartTimeframe[] = ["1D", "5D", "1M", "3M", "1Y", "5Y"];
 
 const COMPARE_PALETTE_LIGHT = [
   "#047857",
@@ -79,9 +120,24 @@ interface CompareLegendItem {
   hoverPct: number | null;
 }
 
-function formatChartDateId(isoDate: string): string {
-  const parts = isoDate.split("-");
-  if (parts.length !== 3) return isoDate;
+function formatChartTimeId(timeVal: string | number): string {
+  if (typeof timeVal === "number") {
+    try {
+      return (
+        new Intl.DateTimeFormat("id-ID", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: "Asia/Jakarta",
+        }).format(new Date(timeVal * 1000)) + " WIB"
+      );
+    } catch {
+      return String(timeVal);
+    }
+  }
+  const parts = String(timeVal).split("-");
+  if (parts.length !== 3) return String(timeVal);
   const months = [
     "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
     "Jul", "Agu", "Sep", "Okt", "Nov", "Des",
@@ -101,13 +157,17 @@ interface ChartSurfaceProps {
   heightClass: string;
   chartData: ChartApiResponse;
   priceZones: PriceZonesApi | null;
+  demoPosition: DemoPosition | undefined;
+  activeAlerts: PriceAlertItem[];
   viewMode: ChartViewMode;
   priceStyle: PriceStyle;
-  showMa: boolean;
-  showRsi: boolean;
+  activeIndicators: ActiveIndicatorInstance[];
   showVolume: boolean;
+  showZones: boolean;
   includeIhsg: boolean;
   isDark: boolean;
+  liveTick: StreamQuoteTick | undefined;
+  chartApiExportRef: React.MutableRefObject<IChartApi | null>;
   onPriceReadout: (readout: CrosshairPriceReadout | null) => void;
   onCompareHover: (map: Record<string, number> | null) => void;
 }
@@ -116,50 +176,81 @@ function ChartCanvas({
   heightClass,
   chartData,
   priceZones,
+  demoPosition,
+  activeAlerts,
   viewMode,
   priceStyle,
-  showMa,
-  showRsi,
+  activeIndicators,
   showVolume,
+  showZones,
   includeIhsg,
   isDark,
+  liveTick,
+  chartApiExportRef,
   onPriceReadout,
   onCompareHover,
 }: ChartSurfaceProps) {
-  const mainContainerRef = React.useRef<HTMLDivElement>(null);
-  const rsiContainerRef = React.useRef<HTMLDivElement>(null);
+  const mainContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const paneContainersRef = React.useRef<(HTMLDivElement | null)[]>([]);
+
+  const mainSeriesRef = React.useRef<ISeriesApi<SeriesType> | null>(null);
+  const volumeSeriesRef = React.useRef<ISeriesApi<SeriesType> | null>(null);
+  const lastBarRef = React.useRef<ChartOhlcvBar | null>(null);
+
+  const [chartHandles, setChartHandles] = React.useState<{
+    chart: IChartApi | null;
+    series: ISeriesApi<SeriesType> | null;
+  }>({ chart: null, series: null });
 
   const onPriceReadoutRef = React.useRef(onPriceReadout);
   const onCompareHoverRef = React.useRef(onCompareHover);
+
   React.useEffect(() => {
     onPriceReadoutRef.current = onPriceReadout;
     onCompareHoverRef.current = onCompareHover;
   }, [onPriceReadout, onCompareHover]);
 
+  const visibleOverlays = React.useMemo(
+    () =>
+      activeIndicators.filter(
+        (i) => i.visible && INDICATOR_MAP[i.indicatorId]?.placement === "overlay"
+      ),
+    [activeIndicators]
+  );
+
+  const visiblePanes = React.useMemo(
+    () =>
+      activeIndicators
+        .filter(
+          (i) => i.visible && INDICATOR_MAP[i.indicatorId]?.placement === "pane"
+        )
+        .slice(0, 3),
+    [activeIndicators]
+  );
+
+  // Build / rebuild main chart + up to 3 stacked synchronized oscillator sub-panes
   React.useEffect(() => {
     const mainEl = mainContainerRef.current;
-    if (!mainEl || chartData.bars.length === 0) return;
+    if (!mainEl) return;
 
-    const bgColor = isDark ? "#111827" : "#FFFFFF";
-    const textColor = isDark ? "#94A3B8" : "#64748B";
-    const gridColor = isDark
-      ? "rgba(148, 163, 184, 0.08)"
-      : "rgba(15, 23, 42, 0.06)";
-    const borderColor = isDark ? "#1F2937" : "#E2E8F0";
-    const crosshairColor = isDark ? "#475569" : "#94A3B8";
-    const positiveColor = isDark ? "#34D399" : "#047857";
-    const negativeColor = isDark ? "#FB7185" : "#BE123C";
-    const infoColor = isDark ? "#60A5FA" : "#1D4ED8";
-    const cautionColor = isDark ? "#FBBF24" : "#B45309";
     const palette = isDark ? COMPARE_PALETTE_DARK : COMPARE_PALETTE_LIGHT;
+    const isIntraday = Boolean(chartData.isIntraday);
+
+    const textColor = isDark ? "#7E8A9E" : "#667085";
+    const gridColor = isDark ? "rgba(255, 255, 255, 0.04)" : "rgba(15, 23, 42, 0.055)";
+    const borderColor = isDark ? "rgba(255, 255, 255, 0.08)" : "rgba(15, 23, 42, 0.09)";
+    const positive = isDark ? "#10B981" : "#059669";
+    const negative = isDark ? "#F43F5E" : "#E11D48";
+    const infoColor = isDark ? "#D4B26A" : "#9A7B2C";
+    const crosshairColor = isDark ? "rgba(212, 178, 106, 0.45)" : "#94A3B8";
 
     const mainChart: IChartApi = createChart(mainEl, {
-      width: Math.max(240, mainEl.clientWidth),
-      height: Math.max(280, mainEl.clientHeight),
+      width: mainEl.clientWidth,
+      height: mainEl.clientHeight,
       layout: {
-        background: { type: ColorType.Solid, color: bgColor },
+        background: { type: ColorType.Solid, color: "transparent" },
         textColor,
-        fontFamily: "var(--font-inter), Inter, sans-serif",
+        fontFamily: "var(--font-inter), ui-sans-serif, system-ui, sans-serif",
         fontSize: 11,
         attributionLogo: false,
       },
@@ -186,30 +277,47 @@ function ChartCanvas({
         borderColor,
         scaleMargins: {
           top: 0.08,
-          bottom: viewMode === "price-zone" && showVolume ? 0.24 : 0.08,
+          bottom: showVolume && viewMode === "price-zone" ? 0.22 : 0.08,
         },
       },
       timeScale: {
         borderColor,
-        timeVisible: false,
+        timeVisible: isIntraday,
+        secondsVisible: false,
         rightOffset: 6,
+        fixLeftEdge: true,
+        tickMarkFormatter: isIntraday
+          ? (time: Time) => {
+              if (typeof time === "number") {
+                return new Intl.DateTimeFormat("id-ID", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  timeZone: "Asia/Jakarta",
+                }).format(new Date(time * 1000));
+              }
+              return String(time);
+            }
+          : undefined,
       },
       localization: {
         locale: "id-ID",
-        priceFormatter: (price: number) => {
-          if (viewMode === "compare-pct") {
-            const sign = price > 0 ? "+" : "";
-            return `${sign}${price.toFixed(1).replace(".", ",")}%`;
-          }
-          return `Rp ${Math.round(price).toLocaleString("id-ID")}`;
-        },
+        timeFormatter: (time: Time) => formatChartTimeId(time as string | number),
+        priceFormatter:
+          viewMode === "compare-pct"
+            ? (p: number) => `${p > 0 ? "+" : ""}${p.toFixed(1).replace(".", ",")}%`
+            : (p: number) => Math.round(p).toLocaleString("id-ID"),
       },
+      handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true },
+      handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
     });
 
-    let rsiChart: IChartApi | null = null;
-    const barByTime = new Map<string, ChartOhlcvBar>();
-    const prevCloseByTime = new Map<string, number>();
+    chartApiExportRef.current = mainChart;
+
+    const barByTime = new Map<string | number, ChartOhlcvBar>();
+    const prevCloseByTime = new Map<string | number, number>();
     const compareSeriesMap = new Map<string, ISeriesApi<SeriesType>>();
+    let createdPriceSeries: ISeriesApi<SeriesType> | null = null;
+    let createdVolSeries: ISeriesApi<SeriesType> | null = null;
 
     if (viewMode === "price-zone") {
       const bars = chartData.bars;
@@ -217,19 +325,18 @@ function ChartCanvas({
         barByTime.set(bar.time, bar);
         prevCloseByTime.set(bar.time, i > 0 ? bars[i - 1].close : bar.open);
       });
+      lastBarRef.current = bars.length > 0 ? { ...bars[bars.length - 1] } : null;
 
       const zoneAutoscaleProvider = (
         original: () => AutoscaleInfo | null
       ): AutoscaleInfo | null => {
         const res = original();
-        if (!res || !res.priceRange || !priceZones) return res;
+        if (!res || !res.priceRange || !priceZones || !showZones || isIntraday) {
+          return res;
+        }
         const baseMin = res.priceRange.minValue;
         const baseMax = res.priceRange.maxValue;
-        const targetMin = Math.min(
-          baseMin,
-          priceZones.cutLoss,
-          priceZones.entryLow
-        );
+        const targetMin = Math.min(baseMin, priceZones.cutLoss, priceZones.entryLow);
         const targetMax = Math.max(
           baseMax,
           priceZones.fairValueTarget,
@@ -246,15 +353,13 @@ function ChartCanvas({
         };
       };
 
-      let primarySeries: ISeriesApi<SeriesType>;
-
       if (priceStyle === "candle") {
         const candleSeries = mainChart.addSeries(CandlestickSeries, {
-          upColor: positiveColor,
-          downColor: negativeColor,
+          upColor: positive,
+          downColor: negative,
           borderVisible: false,
-          wickUpColor: positiveColor,
-          wickDownColor: negativeColor,
+          wickUpColor: positive,
+          wickDownColor: negative,
           autoscaleInfoProvider: zoneAutoscaleProvider,
         });
         candleSeries.setData(
@@ -266,18 +371,14 @@ function ChartCanvas({
             close: b.close,
           }))
         );
-        primarySeries = candleSeries;
+        createdPriceSeries = candleSeries;
       } else {
         const areaSeries = mainChart.addSeries(AreaSeries, {
-          lineColor: positiveColor,
-          topColor: isDark
-            ? "rgba(52, 211, 153, 0.22)"
-            : "rgba(4, 120, 87, 0.16)",
-          bottomColor: isDark
-            ? "rgba(52, 211, 153, 0.0)"
-            : "rgba(4, 120, 87, 0.0)",
+          lineColor: positive,
+          topColor: isDark ? "rgba(52, 211, 153, 0.28)" : "rgba(4, 120, 87, 0.18)",
+          bottomColor: isDark ? "rgba(52, 211, 153, 0.01)" : "rgba(4, 120, 87, 0.01)",
           lineWidth: 2,
-          priceLineVisible: true,
+          crosshairMarkerRadius: 4,
           autoscaleInfoProvider: zoneAutoscaleProvider,
         });
         areaSeries.setData(
@@ -286,114 +387,202 @@ function ChartCanvas({
             value: b.close,
           }))
         );
-        primarySeries = areaSeries;
+        createdPriceSeries = areaSeries;
       }
 
-      // Price Zone Overlays (always inside Y-axis thanks to autoscaleInfoProvider!)
-      if (priceZones) {
-        primarySeries.createPriceLine({
+      // Decision Price Zones
+      if (priceZones && showZones && createdPriceSeries) {
+        createdPriceSeries.createPriceLine({
           price: priceZones.fairValueTarget,
           color: infoColor,
           lineWidth: 2,
-          lineStyle: LineStyle.Solid,
+          lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `Target Wajar (${formatRupiah(priceZones.fairValueTarget)})`,
+          title: `Target Wajar (${priceZones.fairValueTarget.toLocaleString("id-ID")})`,
         });
-
-        primarySeries.createPriceLine({
+        createdPriceSeries.createPriceLine({
           price: priceZones.entryHigh,
-          color: positiveColor,
+          color: positive,
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
-          title: "Zona Beli Atas",
+          title: "Zona Cicil Atas",
         });
-
-        primarySeries.createPriceLine({
+        createdPriceSeries.createPriceLine({
           price: priceZones.entryLow,
-          color: positiveColor,
+          color: positive,
           lineWidth: 1,
           lineStyle: LineStyle.Dotted,
           axisLabelVisible: true,
-          title: "Zona Beli Bawah",
+          title: "Zona Cicil Bawah",
         });
-
-        primarySeries.createPriceLine({
+        createdPriceSeries.createPriceLine({
           price: priceZones.cutLoss,
-          color: negativeColor,
+          color: negative,
           lineWidth: 2,
           lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
-          title: `Cut Loss (< ${formatRupiah(priceZones.cutLoss)})`,
+          title: `Cut Loss (${priceZones.cutLoss.toLocaleString("id-ID")})`,
         });
       }
 
+      // Active Demo Trading Position Lines (Avg Buy, SL, TP)
+      if (demoPosition && createdPriceSeries) {
+        createdPriceSeries.createPriceLine({
+          price: Math.round(demoPosition.avgPrice),
+          color: "#0EA5E9",
+          lineWidth: 2,
+          lineStyle: LineStyle.Solid,
+          axisLabelVisible: true,
+          title: `DEMO POS (${demoPosition.lots} lot @ ${Math.round(demoPosition.avgPrice).toLocaleString("id-ID")})`,
+        });
+        if (demoPosition.stopLoss) {
+          createdPriceSeries.createPriceLine({
+            price: demoPosition.stopLoss,
+            color: "#F43F5E",
+            lineWidth: 1,
+            lineStyle: LineStyle.LargeDashed,
+            axisLabelVisible: true,
+            title: `DEMO SL`,
+          });
+        }
+        if (demoPosition.takeProfit) {
+          createdPriceSeries.createPriceLine({
+            price: demoPosition.takeProfit,
+            color: "#10B981",
+            lineWidth: 1,
+            lineStyle: LineStyle.LargeDashed,
+            axisLabelVisible: true,
+            title: `DEMO TP`,
+          });
+        }
+      }
+
+      // Active Price Alert Lines
+      if (createdPriceSeries) {
+        for (const alrt of activeAlerts) {
+          createdPriceSeries.createPriceLine({
+            price: alrt.targetPrice,
+            color: "#F59E0B",
+            lineWidth: 1,
+            lineStyle: LineStyle.SparseDotted,
+            axisLabelVisible: true,
+            title: `ALERT ${alrt.condition === "above" ? "≥" : "≤"}`,
+          });
+        }
+      }
+
+      // Dynamic 88-Indicator Overlays Engine
+      for (const inst of visibleOverlays) {
+        const res = computeIndicator(inst, bars);
+        for (const s of res.series) {
+          if (s.kind === "price_line" && s.priceValue !== undefined && createdPriceSeries) {
+            createdPriceSeries.createPriceLine({
+              price: s.priceValue,
+              color: s.color,
+              lineWidth: 1,
+              lineStyle: LineStyle.SparseDotted,
+              axisLabelVisible: false,
+              title: `${s.label} (${s.priceValue.toLocaleString("id-ID")})`,
+            });
+          } else if (s.kind === "line" && s.points && s.points.length > 0) {
+            const lineSeries = mainChart.addSeries(LineSeries, {
+              color: s.color,
+              lineWidth: s.lineWidth ?? 2,
+              lineStyle: s.dashed ? LineStyle.Dashed : LineStyle.Solid,
+              priceLineVisible: false,
+              lastValueVisible: false,
+              crosshairMarkerVisible: false,
+            });
+            lineSeries.setData(
+              s.points.map((pt) => ({ time: pt.time as Time, value: pt.value }))
+            );
+          }
+        }
+      }
+
       if (showVolume) {
-        const volumeSeries = mainChart.addSeries(HistogramSeries, {
+        const volSeries = mainChart.addSeries(HistogramSeries, {
           priceFormat: { type: "volume" },
-          priceScaleId: "vol",
+          priceScaleId: "",
+          lastValueVisible: false,
+          priceLineVisible: false,
         });
-        mainChart.priceScale("vol").applyOptions({
-          scaleMargins: { top: 0.8, bottom: 0 },
-          visible: false,
+        volSeries.priceScale().applyOptions({
+          scaleMargins: { top: 0.82, bottom: 0 },
         });
-        volumeSeries.setData(
+        volSeries.setData(
           bars.map((b) => ({
             time: b.time as Time,
             value: b.volume,
             color:
               b.close >= b.open
                 ? isDark
-                  ? "rgba(52, 211, 153, 0.32)"
-                  : "rgba(4, 120, 87, 0.25)"
+                  ? "rgba(52, 211, 153, 0.25)"
+                  : "rgba(4, 120, 87, 0.2)"
                 : isDark
-                  ? "rgba(251, 113, 133, 0.32)"
-                  : "rgba(190, 18, 60, 0.25)",
+                  ? "rgba(251, 113, 133, 0.25)"
+                  : "rgba(190, 18, 60, 0.2)",
           }))
         );
+        createdVolSeries = volSeries;
       }
+    } else {
+      const activeCompare = chartData.compareSeries.filter(
+        (s) => !s.isBenchmark || includeIhsg
+      );
+      activeCompare.forEach((seriesItem, idx) => {
+        const isBench = Boolean(seriesItem.isBenchmark);
+        const color = isBench
+          ? isDark
+            ? "#94A3B8"
+            : "#475569"
+          : palette[idx % palette.length];
+        const lineSeries = mainChart.addSeries(LineSeries, {
+          color,
+          lineWidth: isBench ? 1 : 2,
+          lineStyle: isBench ? LineStyle.Dashed : LineStyle.Solid,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          title: seriesItem.ticker,
+        });
+        lineSeries.setData(
+          seriesItem.points.map((p) => ({
+            time: p.time as Time,
+            value: p.value,
+          }))
+        );
+        compareSeriesMap.set(seriesItem.ticker, lineSeries);
+      });
+    }
 
-      if (showMa) {
-        if (chartData.ma20.length > 0) {
-          const ma20Series = mainChart.addSeries(LineSeries, {
-            color: infoColor,
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            title: "MA20",
-          });
-          ma20Series.setData(
-            chartData.ma20.map((p) => ({ time: p.time as Time, value: p.value }))
-          );
-        }
-        if (chartData.ma200.length > 0) {
-          const ma200Series = mainChart.addSeries(LineSeries, {
-            color: cautionColor,
-            lineWidth: 2,
-            priceLineVisible: false,
-            lastValueVisible: false,
-            title: "MA200",
-          });
-          ma200Series.setData(
-            chartData.ma200.map((p) => ({ time: p.time as Time, value: p.value }))
-          );
-        }
+    mainChart.timeScale().fitContent();
+    mainSeriesRef.current = createdPriceSeries;
+    volumeSeriesRef.current = createdVolSeries;
+
+    const frameId = window.requestAnimationFrame(() => {
+      setChartHandles({ chart: mainChart, series: createdPriceSeries });
+    });
+
+    const handleCrosshair = (param: MouseEventParams<Time>) => {
+      if (!param.time || !param.point) {
+        onPriceReadoutRef.current(null);
+        onCompareHoverRef.current(null);
+        return;
       }
-
-      mainChart.subscribeCrosshairMove((param: MouseEventParams<Time>) => {
-        if (!param.time || typeof param.time !== "string") {
-          onPriceReadoutRef.current(null);
-          return;
-        }
-        const bar = barByTime.get(param.time);
+      if (viewMode === "price-zone") {
+        const key =
+          typeof param.time === "number" ? param.time : String(param.time);
+        const bar = barByTime.get(key);
         if (!bar) {
           onPriceReadoutRef.current(null);
           return;
         }
-        const prev = prevCloseByTime.get(param.time) ?? bar.open;
-        const changePct = prev > 0 ? ((bar.close - prev) / prev) * 100 : 0;
+        const prevClose = prevCloseByTime.get(key) ?? bar.open;
+        const changePct =
+          prevClose > 0 ? ((bar.close - prevClose) / prevClose) * 100 : 0;
         onPriceReadoutRef.current({
-          date: bar.time,
+          date: formatChartTimeId(bar.time),
           open: bar.open,
           high: bar.high,
           low: bar.low,
@@ -401,23 +590,49 @@ function ChartCanvas({
           volume: bar.volume,
           changePct,
         });
-      });
+      } else {
+        const map: Record<string, number> = {};
+        compareSeriesMap.forEach((seriesApi, ticker) => {
+          const val = param.seriesData.get(seriesApi) as
+            | { value?: number }
+            | undefined;
+          if (val && typeof val.value === "number") {
+            map[ticker] = val.value;
+          }
+        });
+        onCompareHoverRef.current(Object.keys(map).length > 0 ? map : null);
+      }
+    };
 
-      if (showRsi && rsiContainerRef.current && chartData.rsi14.length > 0) {
-        const rsiEl = rsiContainerRef.current;
-        rsiChart = createChart(rsiEl, {
-          width: Math.max(240, rsiEl.clientWidth),
-          height: 112,
+    mainChart.subscribeCrosshairMove(handleCrosshair);
+
+    // Up to 3 Stacked Synchronized Oscillator Sub-Panes (from 88-Indicator Engine)
+    const paneCharts: { el: HTMLDivElement; chart: IChartApi }[] = [];
+    let isSyncingRange = false;
+
+    if (viewMode === "price-zone") {
+      visiblePanes.forEach((inst, idx) => {
+        const paneEl = paneContainersRef.current[idx];
+        if (!paneEl) return;
+
+        const pChart = createChart(paneEl, {
+          width: paneEl.clientWidth,
+          height: paneEl.clientHeight,
           layout: {
-            background: { type: ColorType.Solid, color: bgColor },
+            background: { type: ColorType.Solid, color: "transparent" },
             textColor,
-            fontFamily: "var(--font-inter), Inter, sans-serif",
+            fontFamily: "var(--font-inter), ui-sans-serif, system-ui, sans-serif",
             fontSize: 10,
             attributionLogo: false,
           },
           grid: {
             vertLines: { color: gridColor },
             horzLines: { color: gridColor },
+          },
+          crosshair: {
+            mode: CrosshairMode.Normal,
+            vertLine: { color: crosshairColor, style: LineStyle.Dashed },
+            horzLine: { color: crosshairColor, style: LineStyle.Dashed },
           },
           rightPriceScale: {
             borderColor,
@@ -427,166 +642,275 @@ function ChartCanvas({
             borderColor,
             visible: false,
             rightOffset: 6,
-          },
-          crosshair: {
-            mode: CrosshairMode.Normal,
+            fixLeftEdge: true,
           },
         });
 
-        const rsiSeries = rsiChart.addSeries(LineSeries, {
-          color: isDark ? "#A78BFA" : "#6D28D9",
-          lineWidth: 2,
-          priceLineVisible: false,
-          title: "RSI (14)",
-        });
-        rsiSeries.setData(
-          chartData.rsi14.map((p) => ({ time: p.time as Time, value: p.value }))
-        );
-        rsiSeries.createPriceLine({
-          price: 70,
-          color: negativeColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "70",
-        });
-        rsiSeries.createPriceLine({
-          price: 30,
-          color: positiveColor,
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
-          title: "30",
-        });
+        const computed = computeIndicator(inst, chartData.bars);
+        let firstSeries: ISeriesApi<SeriesType> | null = null;
 
-        let syncing = false;
-        mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (syncing || !range || !rsiChart) return;
-          syncing = true;
-          rsiChart.timeScale().setVisibleLogicalRange(range);
-          syncing = false;
-        });
-        rsiChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
-          if (syncing || !range) return;
-          syncing = true;
+        for (const s of computed.series) {
+          if (s.kind === "histogram" && s.histogram && s.histogram.length > 0) {
+            const hSeries = pChart.addSeries(HistogramSeries, {
+              priceLineVisible: false,
+              lastValueVisible: false,
+            });
+            hSeries.setData(
+              s.histogram.map((pt) => ({
+                time: pt.time as Time,
+                value: pt.value,
+                color: pt.color,
+              }))
+            );
+            if (!firstSeries) firstSeries = hSeries;
+          } else if (s.kind === "line" && s.points && s.points.length > 0) {
+            const lSeries = pChart.addSeries(LineSeries, {
+              color: s.color,
+              lineWidth: s.lineWidth ?? 2,
+              lineStyle: s.dashed ? LineStyle.Dashed : LineStyle.Solid,
+              priceLineVisible: false,
+              lastValueVisible: true,
+              title: s.label,
+            });
+            lSeries.setData(
+              s.points.map((pt) => ({ time: pt.time as Time, value: pt.value }))
+            );
+            if (!firstSeries) firstSeries = lSeries;
+          }
+        }
+
+        if (firstSeries && computed.refLines) {
+          for (const rl of computed.refLines) {
+            firstSeries.createPriceLine({
+              price: rl.value,
+              color: rl.color,
+              lineWidth: 1,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: rl.label ?? "",
+            });
+          }
+        }
+
+        pChart.timeScale().fitContent();
+
+        pChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          if (!range || isSyncingRange) return;
+          isSyncingRange = true;
           mainChart.timeScale().setVisibleLogicalRange(range);
-          syncing = false;
+          for (const other of paneCharts) {
+            if (other.chart !== pChart) {
+              other.chart.timeScale().setVisibleLogicalRange(range);
+            }
+          }
+          isSyncingRange = false;
+        });
+
+        paneCharts.push({ el: paneEl, chart: pChart });
+      });
+
+      if (paneCharts.length > 0) {
+        mainChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+          if (!range || isSyncingRange) return;
+          isSyncingRange = true;
+          for (const p of paneCharts) {
+            p.chart.timeScale().setVisibleLogicalRange(range);
+          }
+          isSyncingRange = false;
         });
       }
-    } else {
-      // Compare % Mode (rebased 0% across active peers or auto vs IHSG)
-      let colorIdx = 0;
-      const visibleSeries = chartData.compareSeries.filter(
-        (s) => !s.isBenchmark || includeIhsg || chartData.includesIhsgBenchmark
-      );
-
-      visibleSeries.forEach((entry, idx) => {
-        if (entry.points.length === 0) return;
-        const isBench = Boolean(entry.isBenchmark);
-        const color = isBench
-          ? isDark
-            ? "#94A3B8"
-            : "#475569"
-          : palette[colorIdx++ % palette.length];
-
-        const lineSeries = mainChart.addSeries(LineSeries, {
-          color,
-          lineWidth: isBench ? 2 : entry.ticker === chartData.ticker ? 3 : 2,
-          lineStyle: isBench ? LineStyle.Dashed : LineStyle.Solid,
-          priceLineVisible: false,
-          lastValueVisible: true,
-          title: entry.ticker,
-        });
-        lineSeries.setData(
-          entry.points.map((p) => ({ time: p.time as Time, value: p.value }))
-        );
-        if (idx === 0) {
-          lineSeries.createPriceLine({
-            price: 0,
-            color: borderColor,
-            lineWidth: 1,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: false,
-            title: "0%",
-          });
-        }
-        compareSeriesMap.set(entry.ticker, lineSeries);
-      });
-
-      mainChart.subscribeCrosshairMove((param: MouseEventParams<Time>) => {
-        if (!param.time) {
-          onCompareHoverRef.current(null);
-          return;
-        }
-        const map: Record<string, number> = {};
-        compareSeriesMap.forEach((s, ticker) => {
-          const pt = param.seriesData.get(s) as { value?: number } | undefined;
-          if (pt && typeof pt.value === "number") {
-            map[ticker] = pt.value;
-          }
-        });
-        onCompareHoverRef.current(Object.keys(map).length > 0 ? map : null);
-      });
     }
 
-    mainChart.timeScale().fitContent();
-    if (rsiChart) rsiChart.timeScale().fitContent();
-
-    const ro = new ResizeObserver((entries) => {
+    const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
-        const w = Math.floor(entry.contentRect.width);
-        const h = Math.floor(entry.contentRect.height);
-        if (w > 0 && h > 0) {
-          mainChart.applyOptions({ width: w, height: h });
-          if (rsiChart) rsiChart.applyOptions({ width: w });
+        const { width, height } = entry.contentRect;
+        if (width <= 0 || height <= 0) continue;
+        if (entry.target === mainEl) {
+          mainChart.applyOptions({ width, height });
+        } else {
+          const found = paneCharts.find((p) => p.el === entry.target);
+          found?.chart.applyOptions({ width, height });
         }
       }
     });
-    ro.observe(mainEl);
+
+    resizeObserver.observe(mainEl);
+    for (const p of paneCharts) resizeObserver.observe(p.el);
 
     return () => {
-      ro.disconnect();
-      if (rsiChart) rsiChart.remove();
+      window.cancelAnimationFrame(frameId);
+      resizeObserver.disconnect();
+      mainChart.unsubscribeCrosshairMove(handleCrosshair);
+      mainSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+      chartApiExportRef.current = null;
       mainChart.remove();
+      for (const p of paneCharts) p.chart.remove();
     };
   }, [
     chartData,
     priceZones,
+    demoPosition,
+    activeAlerts,
     viewMode,
     priceStyle,
-    showMa,
-    showRsi,
+    visibleOverlays,
+    visiblePanes,
     showVolume,
+    showZones,
     includeIhsg,
     isDark,
+    chartApiExportRef,
   ]);
 
+  // Smooth Live Breathing Candle Update via SSE
+  React.useEffect(() => {
+    if (
+      viewMode !== "price-zone" ||
+      !liveTick ||
+      !mainSeriesRef.current ||
+      !lastBarRef.current
+    ) {
+      return;
+    }
+
+    const last = lastBarRef.current;
+    const nextPrice = liveTick.price;
+    if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+
+    const updated: ChartOhlcvBar = {
+      ...last,
+      close: nextPrice,
+      high: Math.max(last.high, nextPrice),
+      low: Math.min(last.low, nextPrice),
+      volume: Math.max(last.volume, liveTick.volume || last.volume),
+    };
+    lastBarRef.current = updated;
+
+    try {
+      if (priceStyle === "candle") {
+        mainSeriesRef.current.update({
+          time: updated.time as Time,
+          open: updated.open,
+          high: updated.high,
+          low: updated.low,
+          close: updated.close,
+        });
+      } else {
+        mainSeriesRef.current.update({
+          time: updated.time as Time,
+          value: updated.close,
+        });
+      }
+      if (volumeSeriesRef.current && showVolume) {
+        volumeSeriesRef.current.update({
+          time: updated.time as Time,
+          value: updated.volume,
+          color:
+            updated.close >= updated.open
+              ? isDark
+                ? "rgba(52, 211, 153, 0.25)"
+                : "rgba(4, 120, 87, 0.2)"
+              : isDark
+                ? "rgba(251, 113, 133, 0.25)"
+                : "rgba(190, 18, 60, 0.2)",
+        });
+      }
+    } catch {
+      // ignore edge transitions
+    }
+  }, [liveTick, viewMode, priceStyle, showVolume, isDark]);
+
   return (
-    <div className="flex flex-1 flex-col space-y-2">
-      <div
-        ref={mainContainerRef}
-        className={cn("w-full flex-1 select-none", heightClass)}
-      />
-      {viewMode === "price-zone" && showRsi && (
-        <div className="rounded-xl border border-border-subtle bg-canvas/50 pt-1.5">
-          <div className="flex items-center justify-between px-3 pb-1 text-[11px] font-medium text-ink-muted">
-            <span className="font-mono font-semibold text-ink-secondary">
-              RSI (14) • Wilder
-            </span>
-            <span className="font-mono">Overbought 70 • Oversold 30</span>
+    <div className="flex flex-1 flex-col gap-2">
+      <div className={cn("relative w-full flex-1", heightClass)}>
+        <div
+          ref={mainContainerRef}
+          className="h-full w-full"
+          aria-label="Kanvas grafik harga live"
+        />
+        {viewMode === "price-zone" && (
+          <ChartDrawingOverlay
+            ticker={chartData.ticker}
+            chartApi={chartHandles.chart}
+            priceSeries={chartHandles.series}
+            bars={chartData.bars}
+            isDark={isDark}
+          />
+        )}
+      </div>
+
+      {viewMode === "price-zone" &&
+        visiblePanes.map((paneInst, idx) => (
+          <div
+            key={paneInst.instanceId}
+            className="rounded-xl border border-border-subtle bg-canvas/50 pt-1"
+          >
+            <div className="flex items-center justify-between px-2.5 text-[10px] font-mono text-ink-muted">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-ink-secondary">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: paneInst.color }}
+                />
+                {formatIndicatorChipLabel(paneInst)}
+              </span>
+              <span>Pane {idx + 1}</span>
+            </div>
+            <div
+              ref={(el) => {
+                paneContainersRef.current[idx] = el;
+              }}
+              className="h-[108px] w-full"
+              aria-label={`Sub-panel ${formatIndicatorChipLabel(paneInst)}`}
+            />
           </div>
-          <div ref={rsiContainerRef} className="h-[112px] w-full select-none" />
-        </div>
-      )}
+        ))}
     </div>
   );
 }
 
+const DRAW_TOOLS: {
+  id: DrawingToolType;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "cursor", label: "Kursor / Geser Chart (Esc)", Icon: MousePointer2 },
+  { id: "trendline", label: "Trendline (2 Titik)", Icon: TrendingUp },
+  { id: "hline", label: "Garis Support / Resistance", Icon: Minus },
+  { id: "fib", label: "Fibonacci Retracement", Icon: SlidersHorizontal },
+  { id: "rect", label: "Kotak Demand / Supply", Icon: Square },
+  { id: "long_pos", label: "Long Position R:R Box", Icon: TrendingUp },
+  { id: "short_pos", label: "Short Position R:R Box", Icon: TrendingDown },
+];
+
 export function InteractiveCharts() {
+  const { locale, t } = useT();
   const activeTickers = useStockStore((s) => s.activeTickers);
   const focusedTicker = useStockStore((s) => s.focusedTicker);
   const isSingleStockMode = useStockStore((s) => s.isSingleStockMode);
+
   const compareData = useMarketDataStore((s) => s.compareData);
+  const liveTicks = useMarketDataStore((s) => s.liveTicks);
+  const streamConnected = useMarketDataStore((s) => s.streamConnected);
+  const marketSession = useMarketDataStore((s) => s.marketSession);
+
+  const activeIndicators = useChartIndicatorsStore((s) => s.activeIndicators);
+  const toggleIndicatorVis = useChartIndicatorsStore((s) => s.toggleVisibility);
+  const removeIndicator = useChartIndicatorsStore((s) => s.removeIndicator);
+
+  const demoPositions = usePaperTradingStore((s) => s.positions);
+  const openQuickTrade = usePaperTradingStore((s) => s.openQuickTrade);
+
+  const alerts = usePriceAlertsStore((s) => s.alerts);
+  const openAlertModal = usePriceAlertsStore((s) => s.openAlertModal);
+
+  const activeTool = useChartDrawingsStore((s) => s.activeTool);
+  const magnetEnabled = useChartDrawingsStore((s) => s.magnetEnabled);
+  const drawingsByTicker = useChartDrawingsStore((s) => s.drawingsByTicker);
+  const setActiveTool = useChartDrawingsStore((s) => s.setActiveTool);
+  const toggleMagnet = useChartDrawingsStore((s) => s.toggleMagnet);
+  const undoDrawing = useChartDrawingsStore((s) => s.undoDrawing);
+  const clearTickerDrawings = useChartDrawingsStore((s) => s.clearTickerDrawings);
 
   const { resolvedTheme } = useTheme();
   const isMounted = React.useSyncExternalStore(
@@ -599,12 +923,17 @@ export function InteractiveCharts() {
   const [viewMode, setViewMode] = React.useState<ChartViewMode>("price-zone");
   const [timeframe, setTimeframe] = React.useState<ChartTimeframe>("1Y");
   const [priceStyle, setPriceStyle] = React.useState<PriceStyle>("candle");
-  const [showMa, setShowMa] = React.useState(false);
-  const [showRsi, setShowRsi] = React.useState(false);
-  const [showVolume, setShowVolume] = React.useState(false);
+  const [showVolume, setShowVolume] = React.useState(true);
+  const [showZones, setShowZones] = React.useState(true);
+  const [showDrawBar, setShowDrawBar] = React.useState(true);
   const [includeIhsg, setIncludeIhsg] = React.useState(true);
   const [isFullscreen, setIsFullscreen] = React.useState(false);
+
+  const [isIndModalOpen, setIsIndModalOpen] = React.useState(false);
+  const [editingIndId, setEditingIndId] = React.useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = React.useState(0);
+
+  const chartApiExportRef = React.useRef<IChartApi | null>(null);
 
   const [chartState, setChartState] = React.useState<{
     data: ChartApiResponse | null;
@@ -621,26 +950,32 @@ export function InteractiveCharts() {
     value: Record<string, number>;
   } | null>(null);
 
-  const peersKey = activeTickers
-    .filter((t) => t !== focusedTicker)
-    .join(",");
-
-  // Fetch 100% real OHLCV + stitched live candle from FastAPI /api/charts/{ticker}
+  // Alt+I shortcut to open 88-Indicator Library Modal
   React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey && e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        setEditingIndId(null);
+        setIsIndModalOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const peersKey = activeTickers.join(",");
+
+  React.useEffect(() => {
+    if (!focusedTicker) return;
     const controller = new AbortController();
     let cancelled = false;
-    const peers = peersKey ? peersKey.split(",") : [];
 
     const run = async () => {
       await Promise.resolve();
       if (cancelled) return;
-      setChartState((prev) => ({
-        data: prev.data?.ticker === focusedTicker ? prev.data : null,
-        loading: true,
-        error: null,
-      }));
-
+      setChartState((prev) => ({ ...prev, loading: true, error: null }));
       try {
+        const peers = peersKey.split(",").filter(Boolean);
         const res = await fetchChartApi(
           focusedTicker,
           timeframe,
@@ -664,7 +999,6 @@ export function InteractiveCharts() {
     };
 
     void run();
-
     return () => {
       cancelled = true;
       controller.abort();
@@ -674,7 +1008,9 @@ export function InteractiveCharts() {
   React.useEffect(() => {
     if (!isFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setIsFullscreen(false);
+      if (e.key === "Escape" && activeTool === "cursor") {
+        setIsFullscreen(false);
+      }
     };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
@@ -683,12 +1019,12 @@ export function InteractiveCharts() {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
     };
-  }, [isFullscreen]);
+  }, [isFullscreen, activeTool]);
 
-  const contextKey = `${focusedTicker}|${viewMode}|${timeframe}|${peersKey}`;
-  const priceReadout =
+  const contextKey = `${focusedTicker}:${timeframe}:${viewMode}`;
+  const hoverPrice =
     hoverPriceState?.key === contextKey ? hoverPriceState.value : null;
-  const compareHover =
+  const hoverCompare =
     hoverCompareState?.key === contextKey ? hoverCompareState.value : null;
 
   const handlePriceReadout = React.useCallback(
@@ -705,170 +1041,272 @@ export function InteractiveCharts() {
     [contextKey]
   );
 
+  const handleSnapshotPng = () => {
+    const api = chartApiExportRef.current;
+    if (!api) return;
+    try {
+      const canvas = api.takeScreenshot();
+      const link = document.createElement("a");
+      link.href = canvas.toDataURL("image/png");
+      link.download = `equilens-${focusedTicker}-${timeframe}.png`;
+      link.click();
+    } catch {
+      // ignore screenshot failure
+    }
+  };
+
+  const chartData = chartState.data;
   const focusedStock = compareData?.stocks?.find(
     (s) => s.ticker === focusedTicker
   );
-  const priceZones =
+  const liveTick = liveTicks[focusedTicker];
+  const priceZones: PriceZonesApi | null =
     compareData?.decisionProfiles?.[focusedTicker]?.priceZones ??
-    chartState.data?.priceZones ??
+    chartData?.priceZones ??
     null;
 
-  const defaultReadout: CrosshairPriceReadout | null = React.useMemo(() => {
-    const bars = chartState.data?.bars;
-    if (!bars || bars.length === 0) return null;
-    const last = bars[bars.length - 1];
-    const prev = bars.length > 1 ? bars[bars.length - 2].close : last.open;
-    const changePct = prev > 0 ? ((last.close - prev) / prev) * 100 : 0;
-    return {
-      date: last.time,
-      open: last.open,
-      high: last.high,
-      low: last.low,
-      close: last.close,
-      volume: last.volume,
-      changePct,
-    };
-  }, [chartState.data]);
+  const demoPosition = demoPositions[focusedTicker];
+  const activeTickerAlerts = React.useMemo(
+    () => alerts.filter((a) => a.ticker === focusedTicker && a.active),
+    [alerts, focusedTicker]
+  );
 
-  const activeReadout = priceReadout ?? defaultReadout;
+  const latestBar = chartData?.bars?.[chartData.bars.length - 1];
+  const prevBar =
+    chartData && chartData.bars.length >= 2
+      ? chartData.bars[chartData.bars.length - 2]
+      : latestBar;
 
+  const effectiveClose =
+    liveTick?.price ?? latestBar?.close ?? focusedStock?.price ?? 0;
+  const effectiveChangePct =
+    liveTick?.changePercent ??
+    focusedStock?.changePercent ??
+    (latestBar && prevBar && prevBar.close > 0
+      ? ((latestBar.close - prevBar.close) / prevBar.close) * 100
+      : 0);
+
+  const displayReadout: CrosshairPriceReadout | null = hoverPrice
+    ? hoverPrice
+    : latestBar
+      ? {
+          date: formatChartTimeId(latestBar.time),
+          open: latestBar.open,
+          high: Math.max(latestBar.high, effectiveClose),
+          low: Math.min(latestBar.low, effectiveClose),
+          close: effectiveClose,
+          volume: Math.max(latestBar.volume, liveTick?.volume ?? 0),
+          changePct: effectiveChangePct,
+        }
+      : null;
+
+  const techConsensus = React.useMemo(
+    () => (chartData?.bars ? computeTechnicalConsensus(chartData.bars) : null),
+    [chartData]
+  );
+
+  const palette = isDark ? COMPARE_PALETTE_DARK : COMPARE_PALETTE_LIGHT;
   const compareLegend: CompareLegendItem[] = React.useMemo(() => {
-    if (!chartState.data) return [];
-    const palette = isDark ? COMPARE_PALETTE_DARK : COMPARE_PALETTE_LIGHT;
-    let colorIdx = 0;
-    return chartState.data.compareSeries
-      .filter(
-        (s) =>
-          !s.isBenchmark || includeIhsg || chartState.data?.includesIhsgBenchmark
-      )
-      .map((s) => ({
+    if (!chartData) return [];
+    return chartData.compareSeries
+      .filter((s) => !s.isBenchmark || includeIhsg)
+      .map((s, idx) => ({
         ticker: s.ticker,
+        isBenchmark: s.isBenchmark,
         color: s.isBenchmark
           ? isDark
             ? "#94A3B8"
             : "#475569"
-          : palette[colorIdx++ % palette.length],
-        isBenchmark: s.isBenchmark,
+          : palette[idx % palette.length],
         latestPct: s.latestPct,
-        hoverPct: compareHover?.[s.ticker] ?? null,
+        hoverPct: hoverCompare?.[s.ticker] ?? null,
       }));
-  }, [chartState.data, isDark, includeIhsg, compareHover]);
+  }, [chartData, includeIhsg, isDark, palette, hoverCompare]);
 
-  const renderControls = (compact = false) => (
-    <div className="space-y-3">
-      {/* Row 1: Stock Price Readout + View Mode Switcher */}
+  const tickerDrawingsCount = (drawingsByTicker[focusedTicker] ?? []).length;
+
+  const renderChartBody = (fullscreenMode: boolean) => (
+    <div className="flex flex-1 flex-col">
+      {/* Header Row */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <span className="font-mono text-base font-bold tracking-tight text-ink">
-              {focusedTicker}
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-display text-base font-bold tracking-tight text-ink sm:text-lg">
+              {viewMode === "price-zone" ? (
+                <>
+                  <span className="font-mono">{focusedTicker}</span>
+                  <span className="ml-2 text-sm font-medium text-ink-muted">
+                    {focusedStock?.name ?? ""}
+                  </span>
+                </>
+              ) : (
+                <span>{t.chart.comparePct}</span>
+              )}
+            </h2>
+
+            {/* Live Stream Pulse Pill */}
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold",
+                marketSession?.isOpen && streamConnected
+                  ? "border-positive-border bg-positive-soft text-positive"
+                  : "border-border-subtle bg-elevated text-ink-secondary"
+              )}
+            >
+              <Radio
+                className={cn(
+                  "h-3 w-3",
+                  marketSession?.isOpen && streamConnected && "animate-pulse"
+                )}
+              />
+              <span>
+                {marketSession?.isOpen
+                  ? "SSE Live"
+                  : translateSession(marketSession?.status, t)}
+              </span>
             </span>
-            {focusedStock && (
-              <span className="truncate text-xs text-ink-muted">
-                {focusedStock.name}
+
+            {viewMode === "price-zone" && techConsensus && (
+              <span
+                title={techConsensus.tags.join(" • ")}
+                className={cn(
+                  "hidden rounded-full border px-2 py-0.5 text-[11px] font-semibold sm:inline-flex",
+                  techConsensus.bias === "Bullish"
+                    ? "border-positive-border bg-positive-soft text-positive"
+                    : techConsensus.bias === "Bearish"
+                      ? "border-negative-border bg-negative-soft text-negative"
+                      : "border-border-subtle bg-elevated text-ink-secondary"
+                )}
+              >
+                {techConsensus.bias}
               </span>
             )}
           </div>
 
-          {viewMode === "price-zone" && activeReadout ? (
-            <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="font-sans text-xl font-bold tracking-tight text-ink tabular-nums sm:text-2xl">
-                {formatRupiah(activeReadout.close)}
+          {viewMode === "price-zone" && displayReadout ? (
+            <div
+              key={`${focusedTicker}-${liveTick?.tickSeq ?? 0}`}
+              className={cn(
+                "mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md text-xs",
+                !hoverPrice &&
+                  liveTick?.direction === "up" &&
+                  "animate-tick-up",
+                !hoverPrice &&
+                  liveTick?.direction === "down" &&
+                  "animate-tick-down"
+              )}
+            >
+              <span className="font-mono text-[11px] text-ink-muted">
+                {displayReadout.date}
+              </span>
+              <span className="font-sans text-sm font-bold text-ink tabular-nums">
+                {formatRupiah(Math.round(displayReadout.close))}
               </span>
               <span
                 className={cn(
-                  "rounded border px-1.5 py-0.5 text-xs font-semibold tabular-nums",
-                  activeReadout.changePct >= 0
-                    ? "border-positive-border bg-positive-soft text-positive"
-                    : "border-negative-border bg-negative-soft text-negative"
+                  "font-sans text-xs font-semibold tabular-nums",
+                  displayReadout.changePct >= 0 ? "text-positive" : "text-negative"
                 )}
               >
-                {formatPercent(activeReadout.changePct)}
+                {formatPercent(displayReadout.changePct)}
               </span>
-              <span className="font-mono text-[11px] text-ink-muted">
-                {formatChartDateId(activeReadout.date)} • O{" "}
-                {activeReadout.open.toLocaleString("id-ID")} H{" "}
-                {activeReadout.high.toLocaleString("id-ID")} L{" "}
-                {activeReadout.low.toLocaleString("id-ID")} • Vol{" "}
-                {formatCompactVol(activeReadout.volume)}
+              <span className="hidden text-[11px] text-ink-muted sm:inline tabular-nums">
+                O {Math.round(displayReadout.open).toLocaleString("id-ID")} • H{" "}
+                {Math.round(displayReadout.high).toLocaleString("id-ID")} • L{" "}
+                {Math.round(displayReadout.low).toLocaleString("id-ID")} • Vol{" "}
+                {formatCompactVol(displayReadout.volume)}
               </span>
             </div>
           ) : (
             <p className="mt-1 text-xs text-ink-muted">
               {isSingleStockMode
-                ? `Performa relatif ${focusedTicker} melawan indeks acuan IHSG (rebased 0% per ${timeframe}).`
-                : `Performa kumulatif ${activeTickers.length} emiten aktif (rebased 0% pada awal periode ${timeframe}).`}
+                ? `${focusedTicker} vs IHSG (^JKSE) — ${timeframe}`
+                : `${activeTickers.join(" • ")} (${timeframe})`}
             </p>
           )}
         </div>
 
-        {/* Mode Switcher: Zona Harga | Bandingkan % */}
-        <div className="flex items-center gap-2">
+        {/* Mode Switcher + Snapshot + Fullscreen */}
+        <div className="flex items-center gap-1.5">
           <div
-            role="tablist"
-            aria-label="Mode tampilan grafik"
+            role="group"
+            aria-label="Chart View Mode"
             className="inline-flex rounded-lg border border-border-subtle bg-elevated p-0.5 text-xs"
           >
             <button
               type="button"
-              role="tab"
-              aria-selected={viewMode === "price-zone"}
               onClick={() => setViewMode("price-zone")}
               className={cn(
-                "rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap",
+                "rounded-md px-2.5 py-1 transition-colors whitespace-nowrap",
                 viewMode === "price-zone"
                   ? "bg-surface font-semibold text-ink shadow-xs"
                   : "font-medium text-ink-muted hover:text-ink"
               )}
             >
-              Zona Harga
+              {t.chart.proChart}
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={viewMode === "compare-pct"}
               onClick={() => setViewMode("compare-pct")}
               className={cn(
-                "rounded-md px-2.5 py-1.5 transition-colors whitespace-nowrap",
+                "rounded-md px-2.5 py-1 transition-colors whitespace-nowrap",
                 viewMode === "compare-pct"
                   ? "bg-surface font-semibold text-ink shadow-xs"
                   : "font-medium text-ink-muted hover:text-ink"
               )}
             >
-              Bandingkan %
+              {t.chart.comparePct}
             </button>
           </div>
 
-          {!compact && (
-            <button
-              type="button"
-              onClick={() => setIsFullscreen(true)}
-              aria-label="Buka grafik layar penuh"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border-subtle bg-surface px-2.5 text-xs font-medium text-ink-secondary transition-colors hover:bg-elevated hover:text-ink lg:hidden"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span>Penuh</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleSnapshotPng}
+            title={t.chart.snapshot}
+            aria-label={t.chart.snapshot}
+            className="hidden h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary hover:bg-elevated hover:text-ink sm:inline-flex"
+          >
+            <Camera className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsFullscreen((prev) => !prev)}
+            aria-label={t.chart.fullscreen}
+            title={t.chart.fullscreen}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface text-ink-secondary transition-colors hover:bg-elevated hover:text-ink"
+          >
+            {fullscreenMode ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
         </div>
       </div>
 
-      {/* Row 2: Timeframes + Style Toggle + Optional Indicator Chips */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-y border-border-subtle py-2.5">
+      {/* Pro Controls Toolbar */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-y border-border-subtle py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
-          <div className="inline-flex rounded-lg border border-border-subtle bg-canvas p-0.5">
+          <div
+            role="group"
+            aria-label="Timeframe"
+            className="inline-flex rounded-lg border border-border-subtle bg-elevated p-0.5"
+          >
             {TIMEFRAMES.map((tf) => {
               const active = timeframe === tf;
+              const isIntra = tf === "1D" || tf === "5D";
               return (
                 <button
                   key={tf}
                   type="button"
                   onClick={() => setTimeframe(tf)}
                   className={cn(
-                    "min-w-[36px] rounded-md px-2 py-1 font-mono text-xs transition-colors",
+                    "rounded-md px-2 py-1 font-mono text-[11px] transition-colors",
                     active
-                      ? "bg-cta font-semibold text-cta-fg"
-                      : "font-medium text-ink-muted hover:text-ink"
+                      ? "bg-surface font-bold text-ink shadow-xs"
+                      : "font-medium text-ink-muted hover:text-ink",
+                    isIntra && !active && "text-info/80"
                   )}
                 >
                   {tf}
@@ -878,88 +1316,212 @@ export function InteractiveCharts() {
           </div>
 
           {viewMode === "price-zone" && (
-            <div className="inline-flex rounded-lg border border-border-subtle bg-canvas p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => setPriceStyle("area")}
-                className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
-                  priceStyle === "area"
-                    ? "bg-elevated font-semibold text-ink"
-                    : "font-medium text-ink-muted hover:text-ink"
-                )}
-              >
-                Area
-              </button>
+            <div className="inline-flex rounded-lg border border-border-subtle bg-elevated p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setPriceStyle("candle")}
                 className={cn(
-                  "rounded-md px-2.5 py-1 transition-colors",
+                  "rounded-md px-2 py-1 text-[11px] transition-colors",
                   priceStyle === "candle"
-                    ? "bg-elevated font-semibold text-ink"
+                    ? "bg-surface font-semibold text-ink shadow-xs"
                     : "font-medium text-ink-muted hover:text-ink"
                 )}
               >
                 Candle
               </button>
+              <button
+                type="button"
+                onClick={() => setPriceStyle("area")}
+                className={cn(
+                  "rounded-md px-2 py-1 text-[11px] transition-colors",
+                  priceStyle === "area"
+                    ? "bg-surface font-semibold text-ink shadow-xs"
+                    : "font-medium text-ink-muted hover:text-ink"
+                )}
+              >
+                Area
+              </button>
             </div>
           )}
         </div>
 
-        {viewMode === "price-zone" ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { label: "+ MA", active: showMa, toggle: () => setShowMa((v) => !v) },
-              { label: "+ RSI", active: showRsi, toggle: () => setShowRsi((v) => !v) },
-              { label: "+ Volume", active: showVolume, toggle: () => setShowVolume((v) => !v) },
-            ].map((chip) => (
+        {/* Right Action Controls: 88 Indicators Library, Zones, Vol, Draw, Alert, Demo Trade */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {viewMode === "price-zone" ? (
+            <>
               <button
-                key={chip.label}
                 type="button"
-                aria-pressed={chip.active}
-                onClick={chip.toggle}
+                onClick={() => {
+                  setEditingIndId(null);
+                  setIsIndModalOpen(true);
+                }}
+                title={`${t.chart.indicators} (${INDICATOR_REGISTRY.length}) — Alt+I`}
                 className={cn(
-                  "rounded-md border px-2.5 py-1 font-mono text-xs font-medium transition-colors whitespace-nowrap",
-                  chip.active
+                  "inline-flex h-7 items-center gap-1.5 rounded-md border px-2.5 text-xs font-semibold transition-colors",
+                  activeIndicators.length > 0
                     ? "border-info-border bg-info-soft text-info"
-                    : "border-border-subtle bg-surface text-ink-muted hover:border-border-strong hover:text-ink"
+                    : "border-border-subtle bg-surface text-ink-secondary hover:text-ink"
                 )}
               >
-                {chip.label}
+                <span className="font-mono text-[11px]">ƒx</span>
+                <span>{t.chart.indicators}</span>
+                <span className="rounded bg-info/20 px-1 font-mono text-[10px]">
+                  {activeIndicators.length}/{INDICATOR_REGISTRY.length}
+                </span>
               </button>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {!isSingleStockMode && (
+
               <button
                 type="button"
-                aria-pressed={includeIhsg}
+                onClick={() => setShowZones((v) => !v)}
+                className={cn(
+                  "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                  showZones
+                    ? "border-positive-border bg-positive-soft text-positive"
+                    : "border-border-subtle bg-surface text-ink-muted hover:text-ink"
+                )}
+              >
+                {t.chart.priceZones}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowVolume((v) => !v)}
+                className={cn(
+                  "rounded-md border px-2 py-1 text-[11px] font-medium transition-colors",
+                  showVolume
+                    ? "border-border-strong bg-elevated text-ink"
+                    : "border-border-subtle bg-surface text-ink-muted hover:text-ink"
+                )}
+              >
+                {t.chart.volume}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowDrawBar((v) => !v)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
+                  showDrawBar || tickerDrawingsCount > 0
+                    ? "border-info-border bg-info-soft text-info"
+                    : "border-border-subtle bg-surface text-ink-muted hover:text-ink"
+                )}
+              >
+                <PencilRuler className="h-3 w-3" />
+                <span className="hidden sm:inline">{t.chart.draw}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openAlertModal(focusedTicker)}
+                title={`${t.chart.alert} (Alt+A)`}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] font-semibold transition-colors",
+                  activeTickerAlerts.length > 0
+                    ? "border-caution-border bg-caution-soft text-caution"
+                    : "border-border-subtle bg-surface text-ink-secondary hover:text-ink"
+                )}
+              >
+                <Bell className="h-3 w-3" />
+                <span className="hidden md:inline">{t.chart.alert}</span>
+                {activeTickerAlerts.length > 0 && (
+                  <span className="font-mono text-[10px]">
+                    {activeTickerAlerts.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => openQuickTrade(focusedTicker, "BUY")}
+                title={`${t.chart.demoTrade} (Alt+T)`}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border-strong bg-elevated px-2.5 text-[11px] font-semibold text-ink transition-colors hover:border-accent/70 hover:text-accent"
+              >
+                <Wallet className="h-3 w-3 text-positive" />
+                <span>{t.chart.demoTrade}</span>
+              </button>
+            </>
+          ) : (
+            isSingleStockMode && (
+              <button
+                type="button"
                 onClick={() => setIncludeIhsg((v) => !v)}
                 className={cn(
-                  "rounded-md border px-2.5 py-1 font-mono text-xs font-medium transition-colors",
+                  "rounded-md border px-2.5 py-1 text-xs font-medium transition-colors",
                   includeIhsg
                     ? "border-border-strong bg-elevated text-ink"
                     : "border-border-subtle bg-surface text-ink-muted hover:text-ink"
                 )}
               >
-                + IHSG
+                vs IHSG
               </button>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
 
-      {/* Mode Legends */}
+      {/* Active Indicator Legend Chips (TradingView-Style quick toggle/edit/remove) */}
+      {viewMode === "price-zone" && activeIndicators.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {activeIndicators.map((inst) => (
+            <div
+              key={inst.instanceId}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-md border border-border-subtle bg-canvas px-2 py-0.5 font-mono text-[10px] transition-opacity",
+                !inst.visible && "opacity-45"
+              )}
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: inst.color }}
+              />
+              <span className="font-semibold text-ink">
+                {formatIndicatorChipLabel(inst)}
+              </span>
+              <button
+                type="button"
+                onClick={() => toggleIndicatorVis(inst.instanceId)}
+                title="Hide / Show"
+                className="ml-0.5 text-ink-muted hover:text-ink"
+              >
+                {inst.visible ? (
+                  <Eye className="h-3 w-3" />
+                ) : (
+                  <EyeOff className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingIndId(inst.instanceId);
+                  setIsIndModalOpen(true);
+                }}
+                title="Edit Parameters"
+                className="text-ink-muted hover:text-info"
+              >
+                <SlidersHorizontal className="h-2.5 w-2.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => removeIndicator(inst.instanceId)}
+                title="Remove"
+                className="text-ink-muted hover:text-negative"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Compare Legend Strip */}
       {viewMode === "compare-pct" && compareLegend.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
           {compareLegend.map((item) => {
             const val = item.hoverPct ?? item.latestPct;
             return (
-              <span
+              <div
                 key={item.ticker}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 py-1 text-xs tabular-nums"
+                className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-canvas px-2 py-1 text-xs"
               >
                 <span
                   aria-hidden="true"
@@ -971,147 +1533,184 @@ export function InteractiveCharts() {
                 </span>
                 <span
                   className={cn(
-                    "font-semibold",
+                    "font-sans font-semibold tabular-nums",
                     val >= 0 ? "text-positive" : "text-negative"
                   )}
                 >
                   {formatPercent(val)}
                 </span>
-              </span>
+              </div>
             );
           })}
         </div>
       )}
 
-      {viewMode === "price-zone" && priceZones && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-secondary tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-info" />
-            Target Wajar:{" "}
-            <strong className="font-semibold text-ink">
-              {formatRupiah(priceZones.fairValueTarget)}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-positive" />
-            Zona Cicil:{" "}
-            <strong className="font-semibold text-ink">
-              {formatRupiah(priceZones.entryLow)}–
-              {priceZones.entryHigh.toLocaleString("id-ID")}
-            </strong>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-negative" />
-            Cut Loss:{" "}
-            <strong className="font-semibold text-negative">
-              &lt; {formatRupiah(priceZones.cutLoss)}
-            </strong>
-          </span>
-        </div>
-      )}
-    </div>
-  );
+      {/* Main Chart Body + Optional Left Vertical Drawing Toolbar */}
+      <div className="relative mt-3 flex flex-1 gap-2">
+        {viewMode === "price-zone" && showDrawBar && (
+          <div
+            aria-label="Toolbar alat gambar analisis teknikal"
+            className="hidden shrink-0 flex-col items-center gap-1 rounded-xl border border-border-subtle bg-canvas/80 p-1.5 sm:flex"
+          >
+            {DRAW_TOOLS.map(({ id, label, Icon }) => {
+              const active = activeTool === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveTool(id)}
+                  title={label}
+                  aria-label={label}
+                  className={cn(
+                    "inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
+                    active
+                      ? "bg-cta text-cta-fg shadow-xs"
+                      : "text-ink-secondary hover:bg-elevated hover:text-ink"
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              );
+            })}
 
-  return (
-    <>
-      <div className="flex flex-1 flex-col rounded-2xl border border-border-subtle bg-surface p-4 sm:p-5 md:p-6">
-        {renderControls(false)}
+            <div className="my-0.5 h-px w-5 bg-border-subtle" />
 
-        <div className="mt-3 flex flex-1 flex-col">
-          {chartState.error && !chartState.data ? (
-            <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center rounded-xl border border-negative-border bg-negative-soft/40 p-6 text-center">
+            <button
+              type="button"
+              onClick={toggleMagnet}
+              title="Magnet OHLC Snap"
+              className={cn(
+                "inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors",
+                magnetEnabled
+                  ? "bg-info-soft text-info"
+                  : "text-ink-muted hover:bg-elevated hover:text-ink"
+              )}
+            >
+              <Magnet className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => undoDrawing(focusedTicker)}
+              disabled={tickerDrawingsCount === 0}
+              title="Undo"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-elevated hover:text-ink disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => clearTickerDrawings(focusedTicker)}
+              disabled={tickerDrawingsCount === 0}
+              title="Clear Drawings"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted hover:bg-negative-soft hover:text-negative disabled:opacity-35"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {chartState.loading && !chartData ? (
+            <div className="flex min-h-[340px] flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border-subtle bg-canvas/60 text-xs text-ink-muted">
+              <Loader2 className="h-5 w-5 animate-spin text-ink-secondary" />
+              <span>
+                Memuat grafik live {focusedTicker} ({timeframe})...
+              </span>
+            </div>
+          ) : chartState.error ? (
+            <div className="flex min-h-[320px] flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-negative-border bg-negative-soft/40 p-6 text-center">
               <AlertTriangle className="h-6 w-6 text-negative" />
-              <p className="mt-2 text-sm font-semibold text-ink">
-                Grafik Live Belum Tersedia
+              <p className="text-sm font-semibold text-ink">
+                Grafik Live {focusedTicker} Sementara Tidak Tersedia
               </p>
-              <p className="mt-1 max-w-md text-xs text-ink-secondary">
+              <p className="max-w-md text-xs text-ink-secondary">
                 {chartState.error}
               </p>
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-lg bg-cta px-3 text-xs font-semibold text-cta-fg"
+                className="mt-1 inline-flex items-center gap-1.5 rounded-lg bg-cta px-3 py-1.5 text-xs font-semibold text-cta-fg"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                <span>Muat Ulang Grafik</span>
+                <span>Muat Ulang</span>
               </button>
             </div>
-          ) : !chartState.data ? (
-            <div className="flex min-h-[360px] flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border-subtle bg-canvas/60 text-xs text-ink-muted">
-              <Loader2 className="h-5 w-5 animate-spin text-ink-secondary" />
-              <span>Menarik histori OHLCV live {focusedTicker} ({timeframe})...</span>
-            </div>
-          ) : (
-            <div className="relative flex flex-1 flex-col">
-              {chartState.loading && (
-                <div className="pointer-events-none absolute top-2 right-2 z-10 inline-flex items-center gap-1.5 rounded-md border border-border-subtle bg-surface/90 px-2 py-1 text-[11px] font-medium text-ink-secondary shadow-xs backdrop-blur-xs">
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  <span>Sinkronisasi...</span>
-                </div>
-              )}
-              <ChartCanvas
-                heightClass="min-h-[360px] sm:min-h-[400px] lg:min-h-[420px]"
-                chartData={chartState.data}
-                priceZones={priceZones}
-                viewMode={viewMode}
-                priceStyle={priceStyle}
-                showMa={showMa}
-                showRsi={showRsi}
-                showVolume={showVolume}
-                includeIhsg={includeIhsg}
-                isDark={isDark}
-                onPriceReadout={handlePriceReadout}
-                onCompareHover={handleCompareHover}
-              />
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Mobile Fullscreen Modal */}
-      {isFullscreen && chartState.data && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Grafik layar penuh ${focusedTicker}`}
-          className="fixed inset-0 z-50 flex flex-col bg-surface p-4"
-        >
-          <div className="mb-3 flex items-center justify-between border-b border-border-subtle pb-2.5">
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-sm font-bold text-ink">
-                {focusedTicker}
-              </span>
-              <span className="text-xs text-ink-muted">Mode Layar Penuh</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsFullscreen(false)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-border-subtle bg-elevated px-3 text-xs font-semibold text-ink"
-            >
-              <Minimize2 className="h-3.5 w-3.5" />
-              <span>Tutup</span>
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          {renderControls(true)}
-          <div className="mt-3 flex flex-1 flex-col overflow-hidden">
+          ) : chartData && chartData.bars.length > 0 ? (
             <ChartCanvas
-              heightClass="h-[calc(100vh-270px)] min-h-[300px]"
-              chartData={chartState.data}
+              heightClass={
+                fullscreenMode
+                  ? "min-h-[55vh]"
+                  : "min-h-[380px] sm:min-h-[430px]"
+              }
+              chartData={chartData}
               priceZones={priceZones}
+              demoPosition={demoPosition}
+              activeAlerts={activeTickerAlerts}
               viewMode={viewMode}
               priceStyle={priceStyle}
-              showMa={showMa}
-              showRsi={showRsi}
+              activeIndicators={activeIndicators}
               showVolume={showVolume}
+              showZones={showZones}
               includeIhsg={includeIhsg}
               isDark={isDark}
+              liveTick={liveTick}
+              chartApiExportRef={chartApiExportRef}
               onPriceReadout={handlePriceReadout}
               onCompareHover={handleCompareHover}
             />
+          ) : null}
+        </div>
+      </div>
+
+      {/* Footer Info Strip */}
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+        <span className="font-mono">
+          {chartData?.source ?? "Yahoo Finance + TradingView"} •{" "}
+          {chartData?.bars.length ?? 0} bars • {INDICATOR_REGISTRY.length}{" "}
+          {t.chart.indicators}
+        </span>
+        {activeTool !== "cursor" && (
+          <span className="font-semibold text-accent">
+            {t.chart.draw}: {DRAW_TOOLS.find((d) => d.id === activeTool)?.label} (Esc)
+          </span>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <section
+        aria-label={`${t.chart.proChart} ${focusedTicker}`}
+        className="luxury-panel flex flex-1 flex-col rounded-2xl p-4 sm:p-5"
+      >
+        {renderChartBody(false)}
+      </section>
+
+      {isFullscreen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${t.chart.proChart} ${focusedTicker}`}
+          className="fixed inset-0 z-50 flex flex-col bg-canvas p-4 sm:p-6"
+        >
+          <div className="luxury-panel flex flex-1 flex-col overflow-y-auto rounded-2xl p-4 sm:p-6">
+            {renderChartBody(true)}
           </div>
         </div>
       )}
+
+      <IndicatorLibraryModal
+        open={isIndModalOpen}
+        onClose={() => {
+          setIsIndModalOpen(false);
+          setEditingIndId(null);
+        }}
+        initialEditInstanceId={editingIndId}
+        lang={locale}
+      />
     </>
   );
 }

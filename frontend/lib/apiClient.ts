@@ -5,11 +5,17 @@
 
 import type {
   ChartApiResponse,
+  ChartTimeframe,
   CompareApiResponse,
   FinancialsApiResponse,
+  MarketNewsApiResponse,
+  MarketPulseApiResponse,
+  NewsScope,
+  ScreenerApiResponse,
   SearchStocksApiResponse,
   SourcesHealthApiResponse,
   StockPresetApiItem,
+  StreamTickEnvelope,
 } from "@/types/fundamental";
 
 export class ApiOfflineError extends Error {
@@ -87,7 +93,7 @@ export function fetchCompareApi(
 
 export function fetchChartApi(
   ticker: string,
-  timeframe: "1M" | "3M" | "1Y" | "5Y",
+  timeframe: ChartTimeframe,
   compareTickers: string[] = [],
   signal?: AbortSignal
 ): Promise<ChartApiResponse> {
@@ -151,4 +157,61 @@ export function fetchSourcesHealthApi(
     signal,
     timeoutMs: 8000,
   });
+}
+
+export function fetchMarketPulseApi(
+  signal?: AbortSignal
+): Promise<MarketPulseApiResponse> {
+  return fetchJson<MarketPulseApiResponse>("/api/market/pulse", {
+    signal,
+    timeoutMs: 10000,
+  });
+}
+
+export function fetchNewsApi(
+  ticker: string,
+  scope: NewsScope = "stock",
+  limit = 12,
+  signal?: AbortSignal,
+  forceRefresh = false
+): Promise<MarketNewsApiResponse> {
+  const params = new URLSearchParams({
+    ticker: ticker.trim().toUpperCase(),
+    scope,
+    limit: String(limit),
+    force_refresh: forceRefresh ? "true" : "false",
+  });
+  return fetchJson<MarketNewsApiResponse>(`/api/news?${params.toString()}`, {
+    signal,
+    timeoutMs: 14000,
+  });
+}
+
+export function fetchQuotesBatchApi(
+  tickers: string[],
+  signal?: AbortSignal
+): Promise<StreamTickEnvelope> {
+  const clean = tickers.map((t) => t.trim().toUpperCase()).filter(Boolean);
+  const params = new URLSearchParams({ tickers: clean.join(",") });
+  return fetchJson<StreamTickEnvelope>(`/api/quotes/batch?${params.toString()}`, {
+    signal,
+    timeoutMs: 10000,
+  });
+}
+
+export function fetchScreenerApi(
+  sort: "score" | "gainers" | "losers" | "mcap" | "active" = "score",
+  sector = "",
+  limit = 40,
+  signal?: AbortSignal
+): Promise<ScreenerApiResponse> {
+  const params = new URLSearchParams({
+    sort,
+    sector: sector === "Semua" ? "" : sector,
+    limit: String(limit),
+  });
+  return fetchJson<ScreenerApiResponse>(
+    `/api/stocks/screener?${params.toString()}`,
+    { signal, timeoutMs: 12000 }
+  );
 }
