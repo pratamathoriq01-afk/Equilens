@@ -27,7 +27,7 @@ const ibmPlexMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(
-    process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000"
+    process.env.NEXT_PUBLIC_SITE_URL || "https://equilens-id.vercel.app"
   ),
   title:
     "EquiLens Enterprise — Terminal Analitik Saham BEI & Explainable Quant Score",
